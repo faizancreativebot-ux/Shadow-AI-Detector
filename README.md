@@ -2,7 +2,7 @@
 
 **Discover AI integrations in your codebase. Review what is allowed. Flag what changed.**
 
-A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.2.0. No paid APIs, external services, runtime dependencies or telemetry.
+A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.3.0. No paid APIs, external services, runtime dependencies or telemetry.
 
 ## Quick start
 
@@ -43,9 +43,31 @@ Exit 2: invalid input or incomplete scan, including eligible files that could no
 
 Without an approved inventory, findings are observations, not unauthorized activity.
 
+## Historical comparison
+
+Create two complete snapshots using the same detector version. Save them outside the scanned tree.
+
+```sh
+node src/cli.js snapshot ./before > before.json
+node src/cli.js snapshot ./after > after.json
+node src/cli.js diff before.json after.json --json --fail-on-added
+```
+
+Snapshots contain only stable evidence IDs, relative paths and signal types. They omit line positions, raw values and timestamps. Moving a line does not create a change; moving to another file or changing the evidence type does. Added and removed evidence are not automatically approval violations. Snapshots are local data, not signed attestations. Different scanner versions cannot be compared. Recreate both with the same version after upgrading.
+
+## Pull request review
+
+```sh
+node src/cli.js pr-check ./trusted-base ./candidate --approved ./trusted-base/approved.json --json
+```
+
+This independently scans both trees, compares evidence and checks the candidate against the trusted inventory. Exit 1 means unapproved evidence (or any additions when `--fail-on-added` is selected); exit 2 means invalid inputs or incomplete scan on either side. Incomplete comparisons never produce a definitive change list.
+
+A reusable composite GitHub Action is included at the repository root. See [CI integration](docs/ci-integration.md) for an example using a separately pinned scanner and the trusted base policy. It does not execute candidate code, install its dependencies or upload the report. Use a read-only token, ordinary pull_request event and isolated checkout. Do not allow a candidate to choose the scanner or approval inventory.
+
 ## Detection coverage
 
-| Evidence | v0.2.0 scope |
+| Evidence | v0.3.0 scope |
 | --- | --- |
 | JavaScript / TypeScript | Known npm names and aliases in package.json; multiline literal import/require heuristics; Deno npm: imports |
 | Python | Known distribution names in requirements*.txt; single-line import heuristics including namespace imports |
@@ -74,4 +96,4 @@ The package smoke test packs and installs the CLI in a disposable directory offl
 
 ## Roadmap
 
-Next: historical inventory comparison, reusable PR integration, HTML/SARIF reports and labeled repository validation. TOML and full AST parsing need separate parser evaluation. No dashboard or backend is required for the first release.
+Next: HTML/SARIF reports, catalog expansion and labeled repository validation. TOML and full AST parsing need separate parser evaluation. No dashboard or backend is required for the first release.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (development preview)
+
+- Deterministic complete-scan evidence snapshots and same-version historical comparison.
+- PR review comparing trusted base and candidate trees against an independently supplied approval inventory.
+- Reusable composite action and CI example with pinned scanner guidance, count-only logs and no automatic report upload.
+- Bounded JSON data reads and regression tests for invalid snapshots, approval drift and incomplete coverage.
+
 ## 0.2.0 (development preview)
 
 - Detect npm aliases, lockfile v2/v3 resolved package entries, Pipfile.lock, and Deno npm import maps.
