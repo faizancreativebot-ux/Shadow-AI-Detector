@@ -13,7 +13,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "scan": "node src/cli.js scan"
+    "scan": "node src/cli.js scan",
+    "smoke:package": "node scripts/package-smoke.js"
   },
   "files": [
     "src",

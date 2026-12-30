@@ -132,7 +132,7 @@ function detect(type,text,emit) {
     }
     return;
   }
-  const source=type==='js'?maskJsComments(text):text;
+  const source=type==='js'?maskJsComments(text):type==='py'?text.replace(/^[ \t]*#[^\r\n]*/gm,m=>' '.repeat(m.length)):text;
   if(type==='js') {
     // Supports multiline whitespace between a keyword and literal module name.
     // Strings, regexes, template expressions and language semantics are not parsed.

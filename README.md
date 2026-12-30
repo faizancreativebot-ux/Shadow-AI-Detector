@@ -67,10 +67,10 @@ The scanner uses explicit catalogs and heuristic source matching rather than ful
 
 ```sh
 npm test
-npm pack --dry-run
+npm run smoke:package
 ```
 
-The package is marked private until the maintainer reviews publishing readiness. MIT licensed. See SECURITY.md for responsible reporting.
+The package smoke test packs and installs the CLI in a disposable directory offline, then verifies baseline, approval match, drift and incomplete-scan exit codes. The package is marked private until the maintainer reviews publishing readiness. MIT licensed. See SECURITY.md for responsible reporting.
 
 ## Roadmap
 

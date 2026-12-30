@@ -23,5 +23,5 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
-      - run: npm pack --dry-run
+      - run: npm run smoke:package
       - run: node src/cli.js scan examples --json

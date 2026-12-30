@@ -172,3 +172,9 @@ test('new locked AI dependency is unapproved against reviewed inventory',t=>{
   const result=compare(scan(root),baseline);
   assert.equal(result.status,'unapproved');assert.equal(result.unapproved[0].signal,'lock:resolved-npm');
 });
+
+test('full line Python comments do not generate model or endpoint evidence',t=>{
+  const {root,put}=fixture(t);
+  put('app.py',"# model = 'gpt-4o'\n# https://api.openai.com\nimport anthropic\n");
+  assert.deepEqual(ids(scan(root)),['python:anthropic']);
+});
