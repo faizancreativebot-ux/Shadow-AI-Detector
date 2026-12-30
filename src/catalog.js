@@ -57,7 +57,7 @@ export const endpoints = [
   ['groq','api.groq.com'],['huggingface','router.huggingface.co'],
   ['openrouter','openrouter.ai'],['deepseek','api.deepseek.com']
 ].map(([family,host])=>({id:'endpoint:'+host,kind:'provider-endpoint',family,
-  pattern:new RegExp('https://'+host.replaceAll('.','\\.')+'(?=[/:?#"\\x27\\s]|$)','i')}));
+  pattern:new RegExp('https://'+host.replaceAll('.','\\.')+'(?=[/?#"\\x27\\s]|$)','i')}));
 export const models = [
   ['openai','gpt-4o-mini'],['openai','gpt-4o'],['openai','gpt-5'],
   ['anthropic','claude-sonnet-4-6'],['anthropic','claude-opus-4-6'],

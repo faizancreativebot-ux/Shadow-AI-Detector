@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { readFileSync, statSync } from 'node:fs';
 import { scan, candidate, compare } from './scanner.js';
-const help='Shadow AI Detector v0.1.0\nUsage:\n  shadow-ai scan [directory] [--json] [--approved file] [--fail-on-unapproved]\n  shadow-ai baseline [directory]\n\nExit codes: 0 completed; 1 unapproved findings (gate only); 2 invalid input or incomplete scan.\nBaseline is a candidate for human review, not automatic approval.\n';
+const {version}=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
+const help='Shadow AI Detector v'+version+'\nUsage:\n  shadow-ai scan [directory] [--json] [--approved file] [--fail-on-unapproved]\n  shadow-ai baseline [directory]\n\nExit codes: 0 completed; 1 unapproved findings (gate only); 2 invalid input or incomplete scan.\nBaseline is a candidate for human review, not automatic approval.\n';
 function main(args) {
   if(!args.length||args.length===1&&['--help','-h','help'].includes(args[0])) {process.stdout.write(help);return 0;}
   const command=args.shift();

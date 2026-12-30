@@ -33,7 +33,7 @@ test('JS and TS imports, provider endpoints, known model references',t=>{
 });
 test('endpoint lookalikes are not matched',t=>{
   const {root,put}=fixture(t);
-  put('a.js',"const x='https://api.openai.com.evil.test';\nconst y='https://api.openai.com@evil.test';");
+  put('a.js',"const x='https://api.openai.com.evil.test';\nconst y='https://api.openai.com@evil.test';\nconst z='https://api.openai.com:password@evil.test';");
   assert.deepEqual(ids(scan(root)),[]);
 });
 test('Python requirements and imports',t=>{
