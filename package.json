@@ -1,0 +1,29 @@
+{
+  "name": "shadow-ai-detector",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline AI integration inventory and approval drift detection",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "shadow-ai": "./src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "scan": "node src/cli.js scan"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "examples"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/faizancreativebot-ux/Shadow-AI-Detector.git"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "example": {
+      "command": "synthetic-no-execution",
+      "args": []
+    }
+  }
+}
