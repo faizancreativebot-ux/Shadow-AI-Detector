@@ -105,7 +105,7 @@ npm test
 npm run smoke:package
 ```
 
-The package smoke test packs and installs the CLI in a disposable directory offline, then verifies baseline, approval match, drift and incomplete-scan exit codes. The package is marked private until the maintainer reviews publishing readiness. MIT licensed. See SECURITY.md for responsible reporting.
+CI also includes a synthetic offline report check in Chrome on Ubuntu with Node 24. The package smoke test packs and installs the CLI in a disposable directory offline, then verifies baseline, approval match, drift and incomplete-scan exit codes. The package is marked private until the maintainer reviews publishing readiness. MIT licensed. See SECURITY.md for responsible reporting.
 
 ## Roadmap
 

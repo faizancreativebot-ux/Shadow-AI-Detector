@@ -44,3 +44,6 @@ jobs:
         env:
           REPORT: ${{ steps.actual-action.outputs.report-path }}
         run: node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.env.REPORT,"utf8"));require("node:assert/strict").equal(r.status,"matched");require("node:assert/strict").equal(r.changes.counts.added,0);console.log("Actual GitHub composite action passed")'
+      - name: Verify offline report in actual Chrome
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: node scripts/browser-smoke.js
