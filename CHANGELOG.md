@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (development preview)
+
+- Offline searchable HTML inventory, snapshot comparison and PR review reports, with evidence breakdowns and coverage indicators.
+- SARIF 2.1.0 export with encoded relative locations, stable fingerprints and distinct observational and approval-drift rules.
+- Escaped report text, static hash-restricted script/style, no remote assets, and unchanged gate exit codes.
+
 ## 0.3.0 (development preview)
 
 - Deterministic complete-scan evidence snapshots and same-version historical comparison.

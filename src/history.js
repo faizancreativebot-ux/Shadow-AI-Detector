@@ -60,6 +60,6 @@ export function review(baseDir,candidateDir,policy,version) {
   const complete=base.coverage.complete&&candidate.coverage.complete;
   return {schemaVersion:1,type:'shadow-ai-review',scannerVersion:version,
     status:!complete?'incomplete':approval.unapproved.length?'unapproved':'matched',
-    coverage,warnings,approval,
+    coverage,warnings,approval,findings:candidate.findings,
     changes:complete?diffSnapshots(snapshot(base,version),snapshot(candidate,version)):null};
 }

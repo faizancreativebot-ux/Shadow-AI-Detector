@@ -17,7 +17,7 @@ try {
   const packed=JSON.parse(exec(npm,['pack','--json','--ignore-scripts','--pack-destination',work]));
   assert.equal(packed.length,1);
   const names=packed[0].files.map(f=>f.path);
-  for(const path of ['src/cli.js','src/scanner.js','src/catalog.js','src/formats.js','src/history.js','README.md','LICENSE','SECURITY.md','CHANGELOG.md'])assert.ok(names.includes(path),path);
+  for(const path of ['src/cli.js','src/scanner.js','src/catalog.js','src/formats.js','src/history.js','src/reports.js','README.md','LICENSE','SECURITY.md','CHANGELOG.md'])assert.ok(names.includes(path),path);
   assert.ok(!names.some(p=>p.startsWith('test/')||p.startsWith('.git/')));
   const tarball=join(work,packed[0].filename);
   exec(npm,['install','--prefix',work,'--offline','--ignore-scripts','--no-audit','--no-fund','--package-lock=false',tarball]);
@@ -35,6 +35,8 @@ try {
   writeFileSync(join(target,'app.py'),'import anthropic\n');
   writeFileSync(next,exec(cli,['snapshot',target],0,work));
   assert.equal(JSON.parse(exec(cli,['diff',old,next,'--json','--fail-on-added'],1,work)).counts.added,1);
+  assert.ok(exec(cli,['scan',target,'--html','--approved',approval,'--fail-on-unapproved'],1,work).includes('Unapproved evidence'));
+  assert.equal(JSON.parse(exec(cli,['scan',target,'--sarif','--approved',approval,'--fail-on-unapproved'],1,work)).runs[0].results[0].ruleId,'AI-UNAPPROVED');
   const delta=JSON.parse(exec(cli,['scan',target,'--json','--approved',approval,'--fail-on-unapproved'],1,work));
   assert.equal(delta.approval.unapproved[0].id,'python:anthropic');
   writeFileSync(join(target,'mcp.json'),'{broken');

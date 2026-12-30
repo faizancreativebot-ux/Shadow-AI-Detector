@@ -1,19 +1,25 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
+import { htmlReport, sarifReport } from './reports.js';
 import { readJsonFile, snapshot, diffSnapshots, review } from './history.js';
 import { scan, candidate, compare } from './scanner.js';
 const {version}=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-const help='Shadow AI Detector v'+version+'\nUsage:\n  shadow-ai scan [directory] [--json] [--approved file] [--fail-on-unapproved]\n  shadow-ai baseline [directory]\n  shadow-ai snapshot [directory]\n  shadow-ai diff before.json after.json [--json] [--fail-on-added]\n  shadow-ai pr-check base-directory candidate-directory --approved file [--json] [--fail-on-added]\n\nExit codes: 0 completed; 1 unapproved findings or added evidence (requested gate); 2 invalid input or incomplete scan.\nBaseline is a candidate for human review, not automatic approval.\n';
+const help='Shadow AI Detector v'+version+'\nUsage:\n  shadow-ai scan [directory] [--json|--html|--sarif] [--approved file] [--fail-on-unapproved]\n  shadow-ai baseline [directory]\n  shadow-ai snapshot [directory]\n  shadow-ai diff before.json after.json [--json|--html|--sarif] [--fail-on-added]\n  shadow-ai pr-check base-directory candidate-directory --approved file [--json|--html|--sarif] [--fail-on-added]\n\nExit codes: 0 completed; 1 unapproved findings or added evidence (requested gate); 2 invalid input or incomplete scan.\nBaseline is a candidate for human review, not automatic approval.\n';
+function printReport(report,format,gateFailed) {
+  if(format==='--html')console.log(htmlReport(report,version,gateFailed));
+  else if(format==='--sarif')console.log(JSON.stringify(sarifReport(report,version,gateFailed),null,2));
+  else console.log(JSON.stringify(report,null,2));
+}
 function printChanges(delta) {
   console.log('Evidence added: '+delta.counts.added+' | Removed: '+delta.counts.removed+' | Unchanged: '+delta.unchanged);
   for(const f of delta.added)console.log('+ '+f.id+' '+JSON.stringify(f.path)+' ['+f.signal+']');
   for(const f of delta.removed)console.log('Removed '+f.id+' '+JSON.stringify(f.path)+' ['+f.signal+']');
 }
 function historyCommand(command,args) {
-  const paths=[];let json=false,fail=false,approved;
+  const paths=[];let format='',fail=false,approved;
   while(args.length) {
     const arg=args.shift();
-    if(arg==='--json'&&!json)json=true;
+    if(['--json','--html','--sarif'].includes(arg)&&!format)format=arg;
     else if(arg==='--fail-on-added'&&!fail)fail=true;
     else if(command==='pr-check'&&arg==='--approved'&&!approved) {
       approved=args.shift();if(!approved||approved.startsWith('-'))throw Error('Missing approval inventory path');
@@ -23,11 +29,11 @@ function historyCommand(command,args) {
   if(paths.length!==2||command==='pr-check'&&!approved)throw Error('Missing input');
   if(command==='diff') {
     const delta=diffSnapshots(readJsonFile(paths[0]),readJsonFile(paths[1]));
-    if(json)console.log(JSON.stringify(delta,null,2));else printChanges(delta);
+    if(format)printReport(delta,format,Boolean(fail&&delta.added.length));else printChanges(delta);
     return fail&&delta.added.length?1:0;
   }
   const result=review(paths[0],paths[1],readJsonFile(approved,8*1024*1024),version);
-  if(json)console.log(JSON.stringify(result,null,2));
+  if(format)printReport(result,format,Boolean(result.status==='unapproved'||fail&&result.changes?.added.length));
   else {
     console.log('PR review: '+result.status+' | Unapproved evidence: '+result.approval.unapproved.length);
     if(result.changes)printChanges(result.changes);
@@ -42,10 +48,10 @@ function main(args) {
   const command=args.shift();
   if(['diff','pr-check'].includes(command))return historyCommand(command,args);
   if(!['scan','baseline','snapshot'].includes(command)) throw Error('Invalid command');
-  let root='.',hasRoot=false,json=false,approved,fail=false;
+  let root='.',hasRoot=false,format='',approved,fail=false;
   while(args.length) {
     const arg=args.shift();
-    if(command==='scan'&&arg==='--json'&&!json) json=true;
+    if(command==='scan'&&['--json','--html','--sarif'].includes(arg)&&!format) format=arg;
     else if(command==='scan'&&arg==='--approved'&&!approved) {
       approved=args.shift();if(!approved||approved.startsWith('-')) throw Error('Missing approval inventory path');
     } else if(command==='scan'&&arg==='--fail-on-unapproved'&&!fail) fail=true;
@@ -63,7 +69,7 @@ function main(args) {
     console.log(JSON.stringify(candidate(report),null,2));return 0;
   }
   if(approved) report.approval=compare(report,policy);
-  if(json) console.log(JSON.stringify(report,null,2));
+  if(format) printReport(report,format,Boolean(fail&&report.approval?.unapproved.length));
   else {
     console.log('Shadow AI Detector | static inventory');
     console.log('Files scanned: '+report.coverage.files+' | Findings: '+report.findings.length+' | Coverage: '+(report.coverage.complete?'complete within scope':'INCOMPLETE'));

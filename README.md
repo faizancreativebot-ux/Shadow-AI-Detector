@@ -2,7 +2,7 @@
 
 **Discover AI integrations in your codebase. Review what is allowed. Flag what changed.**
 
-A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.3.0. No paid APIs, external services, runtime dependencies or telemetry.
+A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.4.0. No paid APIs, external services, runtime dependencies or telemetry.
 
 ## Quick start
 
@@ -65,9 +65,22 @@ This independently scans both trees, compares evidence and checks the candidate 
 
 A reusable composite GitHub Action is included at the repository root. See [CI integration](docs/ci-integration.md) for an example using a separately pinned scanner and the trusted base policy. It does not execute candidate code, install its dependencies or upload the report. Use a read-only token, ordinary pull_request event and isolated checkout. Do not allow a candidate to choose the scanner or approval inventory.
 
+## Offline HTML and SARIF reports
+
+```sh
+node src/cli.js scan ./project --html > inventory.html
+node src/cli.js scan ./project --approved approved.json --sarif > inventory.sarif
+node src/cli.js diff before.json after.json --html > changes.html
+node src/cli.js pr-check ./trusted-base ./candidate --approved ./trusted-base/approved.json --html > review.html
+```
+
+Open an HTML report directly in a browser. Reports contain searchable evidence tables, status filters, breakdowns, coverage warnings and PR change summaries. No server, network assets, or remote scripts are needed. Output is escaped, and a hash-based Content Security Policy restricts script and style execution. Keep generated reports private.
+
+SARIF 2.1.0 export is intended for compatible analysis tools. Without a policy, observations are notes; unapproved evidence is a warning, not a confirmed vulnerability. Approved observations and removed evidence are omitted from SARIF; PR additions not already reported as unapproved are notes. Incomplete scans are explicitly marked as unsuccessful in SARIF invocations. Output format does not change CLI exit codes. The CLI does not automatically upload reports or enable GitHub code scanning. External SARIF ingestion is not yet independently verified.
+
 ## Detection coverage
 
-| Evidence | v0.3.0 scope |
+| Evidence | v0.4.0 scope |
 | --- | --- |
 | JavaScript / TypeScript | Known npm names and aliases in package.json; multiline literal import/require heuristics; Deno npm: imports |
 | Python | Known distribution names in requirements*.txt; single-line import heuristics including namespace imports |
@@ -96,4 +109,4 @@ The package smoke test packs and installs the CLI in a disposable directory offl
 
 ## Roadmap
 
-Next: HTML/SARIF reports, catalog expansion and labeled repository validation. TOML and full AST parsing need separate parser evaluation. No dashboard or backend is required for the first release.
+Next: security assessment, real repository validation, catalog expansion and release readiness. TOML and full AST parsing need separate parser evaluation. No dashboard or backend is required for the first release.
