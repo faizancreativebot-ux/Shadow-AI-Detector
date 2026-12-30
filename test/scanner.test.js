@@ -106,3 +106,69 @@ test('CLI baseline, approval gate, exit codes and JSON format',t=>{
 test('CLI help and invalid flags',()=>{
   assert.equal(run('--help').status,0);assert.equal(run('scan','--unknown').status,2);
 });
+
+test('npm aliases and lockfile evidence distinguish declarations from resolution',t=>{
+  const {root,put}=fixture(t);
+  put('package.json',JSON.stringify({dependencies:{alias:'npm:openai@4.0.0'}}));
+  put('package-lock.json',JSON.stringify({lockfileVersion:3,packages:{'':{name:'root'},'node_modules/alias':{name:'openai',version:'PRIVATE-VERSION'},'node_modules/other/node_modules/@anthropic-ai/sdk':{},'node_modules/not-openai':{}}}));
+  const r=scan(root);
+  assert.deepEqual(ids(r),['npm:@anthropic-ai/sdk','npm:openai','npm:openai']);
+  assert.equal(r.findings.find(f=>f.path==='package.json').signal,'manifest:npm-alias');
+  assert.equal(r.findings.find(f=>f.path==='package-lock.json').signal,'lock:resolved-npm');
+  assert.ok(!JSON.stringify(r).includes('PRIVATE-VERSION'));
+});
+test('unsupported and malformed lockfiles mark coverage incomplete',t=>{
+  const {root,put}=fixture(t);
+  for(const value of [{lockfileVersion:1,dependencies:{}},{lockfileVersion:3,packages:[]},{lockfileVersion:3,packages:{'node_modules/openai':null}}]){
+    put('npm-shrinkwrap.json',JSON.stringify(value));assert.equal(scan(root).coverage.complete,false);
+  }
+});
+test('Pipfile.lock normalized names and dependency groups',t=>{
+  const {root,put}=fixture(t);
+  put('Pipfile.lock',JSON.stringify({default:{OpenAI:{version:'==1'},'langchain_openai':{}},develop:{anthropic:{},other:{}}}));
+  const r=scan(root);assert.deepEqual(ids(r),['python:anthropic','python:langchain-openai','python:openai']);
+  assert.equal(r.findings[0].signal,'lock:pipfile-develop');
+});
+test('Deno JSONC imports and scoped npm aliases',t=>{
+  const {root,put}=fixture(t);
+  put('deno.jsonc','{\n// sample\n"imports":{"client":"npm:openai@4","other":"https://example.test//path",},\n"scopes":{"./x":{"ai":"npm:@anthropic-ai/sdk@1/subpath"}}, /* trailing */\n}');
+  const r=scan(root);assert.equal(r.coverage.complete,true);assert.deepEqual(ids(r),['npm:@anthropic-ai/sdk','npm:openai']);
+});
+test('Deno literal npm imports and multiline JS imports',t=>{
+  const {root,put}=fixture(t);
+  put('app.ts',"import {\n Client\n} from\n 'npm:openai@4';\nconst sdk = require(\n '@anthropic-ai/sdk');\n/* import x from 'groq-sdk'; */\nconst x='https://example.test//not-a-comment';\nconst config={\"model\":\n 'gpt-4.1'};");
+  const r=scan(root);assert.deepEqual(ids(r),['model:gpt-4.1','npm:@anthropic-ai/sdk','npm:openai']);
+  assert.equal(r.findings.find(f=>f.id==='npm:openai').line,3);
+});
+test('Python namespace imports and additional catalog packages',t=>{
+  const {root,put}=fixture(t);
+  put('app.py','from google import genai\nimport litellm, instructor\n');
+  assert.deepEqual(ids(scan(root)),['python:google-genai','python:instructor','python:litellm']);
+});
+test('MCP JSONC, project Gemini settings and OpenCode nested/legacy configurations',t=>{
+  const {root,put}=fixture(t);
+  put('.vscode/mcp.json','{"servers":{"one":{"url":"https://example.test//mcp",},},// ok\n}');
+  put('.gemini/settings.json',JSON.stringify({mcpServers:{two:{command:'not-run'}}}));
+  put('opencode.jsonc','{"mcp":{"timeout":5000,"servers":{"three":{"type":"remote","url":"https://private.test",},},},}');
+  put('nested/opencode.json',JSON.stringify({mcp:{four:{type:'local',command:['not-run']}}}));
+  put('settings.json',JSON.stringify({mcpServers:{ignored:{}}}));
+  const r=scan(root);assert.equal(r.coverage.complete,true);assert.equal(r.findings.length,4);
+  assert.ok(r.findings.every(f=>f.id.startsWith('mcp-server:')));
+  assert.ok(!JSON.stringify(r).includes('private.test'));
+});
+test('JSONC malformed input and invalid MCP server definitions mark incomplete',t=>{
+  const {root,put}=fixture(t);
+  for(const value of ['{"imports":{,}}','{"imports":{"x":"npm:openai",,}}','{"imports":/*unterminated','{"imports":[]}', '{"imports":{"x":null}}']) {
+    put('deno.jsonc',value);assert.equal(scan(root).coverage.complete,false,value);
+  }
+  put('deno.jsonc','{}');put('mcp.json','{"servers":{"bad":null}}');
+  assert.equal(scan(root).coverage.complete,false);
+});
+test('new locked AI dependency is unapproved against reviewed inventory',t=>{
+  const {root,put}=fixture(t);
+  put('package-lock.json','{"lockfileVersion":3,"packages":{}}');
+  const baseline=candidate(scan(root));
+  put('package-lock.json','{"lockfileVersion":3,"packages":{"node_modules/openai":{}}}');
+  const result=compare(scan(root),baseline);
+  assert.equal(result.status,'unapproved');assert.equal(result.unapproved[0].signal,'lock:resolved-npm');
+});

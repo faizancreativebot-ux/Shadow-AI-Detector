@@ -2,7 +2,7 @@
 
 **Discover AI integrations in your codebase. Review what is allowed. Flag what changed.**
 
-A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.1.0. No paid APIs, external services, runtime dependencies or telemetry.
+A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.2.0. No paid APIs, external services, runtime dependencies or telemetry.
 
 ## Quick start
 
@@ -45,13 +45,15 @@ Without an approved inventory, findings are observations, not unauthorized activ
 
 ## Detection coverage
 
-| Evidence | v0.1.0 scope |
+| Evidence | v0.2.0 scope |
 | --- | --- |
-| JavaScript / TypeScript | Known npm dependency names in package.json; single-line import, require and dynamic import heuristics |
-| Python | Known distribution names in requirements*.txt; single-line import heuristics |
+| JavaScript / TypeScript | Known npm names and aliases in package.json; multiline literal import/require heuristics; Deno npm: imports |
+| Python | Known distribution names in requirements*.txt; single-line import heuristics including namespace imports |
+| Lockfiles | npm package-lock.json and npm-shrinkwrap.json v2/v3 package entries; Pipfile.lock default/develop groups. Includes indirect locked packages without claiming direct usage. |
+| Deno | npm: specifiers in deno.json / deno.jsonc imports and scopes |
 | AI providers | Explicit catalog of known SDKs and literal HTTPS endpoint hostnames |
 | Models | Small explicit catalog of literal model assignments |
-| MCP | JSON files named mcp.json, .mcp.json or claude_desktop_config.json; mcpServers or servers maps |
+| MCP | mcp.json, .mcp.json, claude_desktop_config.json, project .gemini/settings.json and opencode.json / opencode.jsonc; JSON comments and trailing commas accepted |
 
 Findings contain a stable catalog ID, category, family, relative path, evidence type, first matching line when available, and a path-based test/example hint. No source snippets, arbitrary dependency versions, raw MCP server names, URLs with query strings, arguments or environment values are emitted. MCP server names are represented by SHA-256 identifiers; these are pseudonymous, not anonymized. File paths can themselves be sensitive. Store reports privately.
 
@@ -59,7 +61,7 @@ Findings contain a stable catalog ID, category, family, relative path, evidence 
 
 The scanner reads a quiescent local directory without executing target code, following symbolic links, making network requests or uploading data. It skips common dependency/build directories and selected secret-file names. This is not an operating system sandbox; do not scan actively changing hostile trees or use elevated privileges. It does not implement all .gitignore patterns. It bounds directory entries (25,000), depth (40), eligible file size (1 MiB), total reads (64 MiB) and evidence count (20,000). Skipped eligible files and parse failures mark coverage incomplete; deliberately excluded files and symlinks are outside scope.
 
-The scanner uses explicit catalogs and heuristic source matching rather than full language parsers. It can miss indirect or dynamically constructed imports, multiline statements, custom endpoints, unlisted versions/models, lockfiles, pyproject.toml, transitive dependencies, non-JSON MCP configurations and actual runtime AI use. It can also match strings or comments in source. A declaration does not prove execution, a test/example hint does not prove isolation, and a matched inventory does not prove security or compliance. MCP server hashes identify names in files, not the behavior or full configuration of servers. Approval does not cover versions or configuration changes under the same name. No employee monitoring, network interception, credential detection, vulnerability scoring or enterprise-wide shadow AI discovery is claimed.
+The scanner uses explicit catalogs and heuristic source matching rather than full language parsers. It can miss indirect or dynamically constructed imports, complex multiline statements, custom endpoints, unlisted versions/models, npm v1 lockfiles, pnpm/yarn/uv/Poetry lockfiles, pyproject.toml, indirect dependencies not present in supported lockfiles, non-JSON MCP configurations and actual runtime AI use. It can also match strings or comments in source. JS comment masking is heuristic, not AST parsing. JSONC parsing does not validate application-specific semantics. Lockfiles are declarations, not proof of installation. New evidence in previously unsupported files requires fresh baseline review. npm lockfile v1 is deliberately treated as incomplete rather than silently ignored. Reports may be larger after this upgrade. A declaration does not prove execution, a test/example hint does not prove isolation, and a matched inventory does not prove security or compliance. MCP server hashes identify names in files, not the behavior or full configuration of servers. Approval does not cover versions or configuration changes under the same name. No employee monitoring, network interception, credential detection, vulnerability scoring or enterprise-wide shadow AI discovery is claimed.
 
 ## Development
 
@@ -72,4 +74,4 @@ The package is marked private until the maintainer reviews publishing readiness.
 
 ## Roadmap
 
-Improve language and manifest parsing, add reviewed catalog coverage, evaluate package/config identity drift, provide a reusable CI integration, and validate precision/recall against labeled real-world open source projects. No dashboard or backend is required for the first release.
+Next: historical inventory comparison, reusable PR integration, HTML/SARIF reports and labeled repository validation. TOML and full AST parsing need separate parser evaluation. No dashboard or backend is required for the first release.
