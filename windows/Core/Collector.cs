@@ -55,8 +55,9 @@ public sealed class Collector
     {
         try
         {
+            if(path.Length<3||path[1]!=':'||path[2]!='\\'||new DriveInfo(path[..3]).DriveType!=DriveType.Fixed)return(null,null);
             var file=new FileInfo(path);
-            if(!file.Exists||path.Length<3||path[1]!=':'||new DriveInfo(path[..3]).DriveType!=DriveType.Fixed||file.Length>268435456||(file.Attributes&FileAttributes.ReparsePoint)!=0)return(null,null);
+            if(!file.Exists||file.Length>268435456||(file.Attributes&FileAttributes.ReparsePoint)!=0)return(null,null);
             for(var dir=file.Directory;dir!=null;dir=dir.Parent)if((dir.Attributes&FileAttributes.ReparsePoint)!=0)return(null,null);
             using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
             if(stream.Length>268435456)return(null,null);

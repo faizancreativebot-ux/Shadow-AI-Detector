@@ -40,7 +40,7 @@ internal static class Native
         using(token)
         using(var identity=new WindowsIdentity(token.DangerousGetHandle()))
         {
-            if(!owner.Equals(identity.User))return null;
+            if(identity.User is not {} processOwner||!owner.Equals(processOwner))return null;
             if(!GetProcessTimes(process,out long creation,out long exit,out _,out _)||exit!=0)return null;
             var path=new StringBuilder(32768);int length=path.Capacity;
             if(!QueryFullProcessImageName(process,0,path,ref length))return null;
