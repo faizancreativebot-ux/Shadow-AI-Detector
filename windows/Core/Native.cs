@@ -95,7 +95,7 @@ internal static class Native
         if(!System.Text.RegularExpressions.Regex.IsMatch(prefix,@"\A\\Device\\HarddiskVolume[0-9]+\z",System.Text.RegularExpressions.RegexOptions.IgnoreCase))return null;
         return prefix+path[2..];
     }
-    internal sealed record SocketRow(int Pid,IPAddress Remote,int Port,string Protocol);
+    internal sealed record SocketRow(int Pid,IPAddress Remote,int Port,string Protocol,IPAddress Local,int LocalPort);
     internal static SocketRow[] Tcp(int family)
     {
         int size=0;
@@ -133,7 +133,9 @@ internal static class Native
             int pid=BinaryPrimitives.ReadInt32LittleEndian(row[(family==2?20:52)..]);
             var address=family==2?new IPAddress(row.Slice(12,4)):new IPAddress(row.Slice(24,16),BinaryPrimitives.ReadUInt32LittleEndian(row[40..]));
             int port=BinaryPrimitives.ReadUInt16BigEndian(row[(family==2?16:44)..]);
-            rows.Add(new(pid,address,port,family==2?"tcp4":"tcp6"));
+            var local=family==2?new IPAddress(row.Slice(4,4)):new IPAddress(row.Slice(0,16),BinaryPrimitives.ReadUInt32LittleEndian(row[16..]));
+            int localPort=BinaryPrimitives.ReadUInt16BigEndian(row[(family==2?8:20)..]);
+            rows.Add(new(pid,address,port,family==2?"tcp4":"tcp6",local,localPort));
         }
         return rows.ToArray();
     }

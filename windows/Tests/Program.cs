@@ -65,6 +65,16 @@ try
     var outbound=new Observation(me.App,me.ProcessId,me.Instance,now.AddSeconds(1),"Sysmon","outbound-connection-observed","non-private-address");
     Check(Collector.Assess(new[]{me},new[]{read,outbound}).Single().State=="review-correlation","Correlation missed");
     Check(Collector.Assess(new[]{me},new[]{read,outbound with {Instance="reused"}}).Single().State=="review-observed-access","PID reuse false correlation");
+    Check(Collector.Service("api.anthropic.com.")=="Anthropic"&&Collector.Service("anthropic.com.example.org")==null,"Service hostname matching");
+    var flow=snapshot.Connections.First(x=>x.ProcessId==me.ProcessId&&x.RemotePort==port);
+    var hint=outbound with{DestinationToken=flow.DestinationToken,RemotePort=flow.RemotePort,ServiceHint="Anthropic"};
+    Check(Collector.CorrelatedService(flow,[hint])=="Anthropic","Service event attribution");
+    Check(Collector.CorrelatedService(flow,[hint with{Instance="reused"}])==null,"Unrelated service attributed");
+    var historyTracker=new SessionHistory();
+    var first=historyTracker.Update(snapshot);
+    Check(first.Length>0,"Flow history missing");
+    Check(historyTracker.Update(snapshot).All(x=>x.Observations==2),"Flow history duplicate sample tracking");
+    Check(Inventory.Family("ChatGPT Desktop")=="ChatGPT"&&Inventory.Family("fake ChatGPT")==null,"Inventory hint classification");
     var fixture=Path.Combine(Path.GetTempPath(),"shadow-compiled-history-"+Guid.NewGuid().ToString("N"));
     var db=Path.Combine(fixture,"history.sqlite");
     try{

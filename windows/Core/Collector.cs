@@ -36,7 +36,24 @@ public sealed class Collector
         }
         return "non-private-address";
     }
-    string Token(IPAddress address)=>Convert.ToHexString(HMACSHA256.HashData(key,Encoding.UTF8.GetBytes(address.ToString()))).ToLowerInvariant();
+    string TokenText(string value)=>Convert.ToHexString(HMACSHA256.HashData(key,Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+    string Token(IPAddress address)=>TokenText("destination|"+address);
+    static readonly Dictionary<string,string> Services=new(StringComparer.OrdinalIgnoreCase){
+        ["openai.com"]="OpenAI",["chatgpt.com"]="OpenAI",["anthropic.com"]="Anthropic",["claude.ai"]="Anthropic",
+        ["cursor.com"]="Cursor",["windsurf.com"]="Windsurf",["perplexity.ai"]="Perplexity",["ollama.com"]="Ollama",
+        ["lmstudio.ai"]="LM Studio",["copilot.microsoft.com"]="Microsoft Copilot",["generativelanguage.googleapis.com"]="Google"};
+    internal static string? Service(string host)
+    {
+        host=host.TrimEnd('.');
+        foreach(var (domain,service) in Services)
+            if(host.Equals(domain,StringComparison.OrdinalIgnoreCase)||host.EndsWith("."+domain,StringComparison.OrdinalIgnoreCase))return service;
+        return null;
+    }
+    internal static string? CorrelatedService(Flow flow,IEnumerable<Observation> events)
+    {
+        var hints=events.Where(e=>e.Instance==flow.Instance&&e.Signal=="outbound-connection-observed"&&e.DestinationToken==flow.DestinationToken&&e.RemotePort==flow.RemotePort&&e.ServiceHint!=null).Select(e=>e.ServiceHint).Distinct().ToArray();
+        return hints.Length==1?hints[0]:hints.Length>1?"ambiguous":null;
+    }
     static string Instance(Native.Identity p)=>p.Pid+":"+p.Started.UtcTicks;
     static bool EqualPath(string candidate,string path)=>candidate.Equals(path,StringComparison.OrdinalIgnoreCase)||candidate.Equals(Native.DeviceAlias(path),StringComparison.OrdinalIgnoreCase);
     static bool Inside(string candidate,string folder)
@@ -156,7 +173,7 @@ public sealed class Collector
                     cancellation.ThrowIfCancellationRequested();
                     if(!byPid.TryGetValue(row.Pid,out var app)||!StillCurrent(row.Pid))continue;
                     if(flows.Count>=2000){limit=true;break;}
-                    flows.Add(new(app.App,row.Pid,app.Instance,Category(row.Remote),row.Port,Token(row.Remote),row.Protocol));
+                    flows.Add(new(app.App,row.Pid,app.Instance,Category(row.Remote),row.Port,Token(row.Remote),row.Protocol,ConnectionToken:TokenText($"socket|{app.Instance}|{row.Protocol}|{row.Local}|{row.LocalPort}|{row.Remote}|{row.Port}")));
                 }
                 coverage.Add(new(source,limit?"capped":"snapshot-only",flows.Count-start));
             }
@@ -207,7 +224,7 @@ public sealed class Collector
                         string Field(string k)=>fields.GetValueOrDefault(k,"");
                         uint? n=Number(Field(source=="WMI"?"ClientProcessId":"ProcessId"));
                         if(n is null||n>int.MaxValue||!byPid.TryGetValue((int)n,out var app)||time<app.Started||!StillCurrent((int)n))continue;
-                        string? category=null,signal=null;
+                        string? category=null,signal=null,destination=null,service=null;int? remotePort=null;
                         if(source=="Security"&&record.Id==4663&&Field("SubjectUserSid")==owner.Value&&EqualPath(Field("ProcessName"),native[(int)n].Path)&&(Number(Field("AccessMask"))&1)==1)
                         {
                             if(Field("ObjectType")=="File"){category=Folder(Field("ObjectName"));signal="audited-file-read-or-list";}
@@ -227,12 +244,12 @@ public sealed class Collector
                         }
                         else if(source=="Sysmon"&&EqualPath(Field("Image"),native[(int)n].Path))
                         {
-                            if(record.Id==3&&Field("Initiated").Equals("true",StringComparison.OrdinalIgnoreCase)&&IPAddress.TryParse(Field("DestinationIp"),out var ip)){category=Category(ip);signal="outbound-connection-observed";}
+                            if(record.Id==3&&Field("Initiated").Equals("true",StringComparison.OrdinalIgnoreCase)&&IPAddress.TryParse(Field("DestinationIp"),out var ip)){category=Category(ip);signal="outbound-connection-observed";destination=Token(ip);service=Service(Field("DestinationHostname"));if(Number(Field("DestinationPort")) is {} port&&port<=65535)remotePort=(int)port;}
                             if(record.Id==7){category=Field("Signed").ToLowerInvariant() switch{"true"=>"reported-signed","false"=>"reported-unsigned",_=>"unknown"};signal="module-load-observed";}
                             if(record.Id is 12 or 13 or 14){category=RegistryCategory(Field("TargetObject"));signal="registry-change-observed";}
-                            if(record.Id==22){category="dns-query";signal="dns-query-observed";}
+                            if(record.Id==22){service=Service(Field("QueryName"));category=service==null?"other-domain":"known-ai-domain";signal="dns-query-observed";}
                         }
-                        if(signal!=null&&category!=null)events.Add(new(app.App,app.ProcessId,app.Instance,time,source,signal,category));
+                        if(signal!=null&&category!=null)events.Add(new(app.App,app.ProcessId,app.Instance,time,source,signal,category,destination,remotePort,service,source=="WMI"?"pid-time-only":"pid-image-start"));
                     }
                     catch{errors++;}
                 }
@@ -246,7 +263,12 @@ public sealed class Collector
         }
         coverage.Add(new("traffic-bytes","not-implemented",0));
         coverage.Add(new("continuous-etw","not-implemented",0));
-        return new(2,captured,processes.ToArray(),flows.ToArray(),events.ToArray(),Assess(processes,events),coverage.ToArray());
+        var installed=Inventory.Read(coverage,cancellation);
+        var currentIds=processes.Where(p=>StillCurrent(p.ProcessId)).Select(p=>p.Instance).ToHashSet();
+        events.RemoveAll(e=>!currentIds.Contains(e.Instance));
+        flows.RemoveAll(f=>!currentIds.Contains(f.Instance));
+        for(int i=0;i<flows.Count;i++)flows[i]=flows[i] with{ServiceHint=CorrelatedService(flows[i],events)};
+        return new(2,captured,processes.ToArray(),flows.ToArray(),events.ToArray(),Assess(processes,events),coverage.ToArray(),installed);
     }
     public static AppGroup[] Group(Snapshot snapshot)=>snapshot.Processes.GroupBy(x=>x.App).OrderBy(x=>x.Key).Select(g=>new AppGroup(g.Key,g.Count(),g.Where(x=>x.Fingerprint!=null).Select(x=>x.Fingerprint).Distinct().Count(),string.Join(", ",g.Select(x=>x.Version).Where(x=>x!=null).Distinct()),string.Join(", ",g.Select(x=>x.SignatureStatus??"not-established").Distinct()))).ToArray();
     internal static Review[] Assess(IEnumerable<AppProcess> processes,IEnumerable<Observation> evidence)

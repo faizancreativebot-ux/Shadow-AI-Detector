@@ -2,7 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 namespace ShadowAI.Core;
-public sealed record BaselineFamily(string App,string[] Hashes,string[] Events);
+public sealed record BaselineFamily(string App,string[] Hashes,string[] Events,string[]? Services=null);
 public sealed record ReviewedBaseline(int SchemaVersion,DateTimeOffset CapturedAt,BaselineFamily[] Families);
 public sealed record Change(string App,string Signal,string Explanation);
 public static class Baseline
@@ -15,8 +15,9 @@ public static class Baseline
         ["Sysmon|outbound-connection-observed"]=["loopback","local-or-private","non-private-address","special"],
         ["Sysmon|module-load-observed"]=["reported-signed","reported-unsigned","unknown"],
         ["Sysmon|registry-change-observed"]=["device-identity","security-configuration","network-configuration"],
-        ["Sysmon|dns-query-observed"]=["dns-query"]
+        ["Sysmon|dns-query-observed"]=["dns-query","known-ai-domain","other-domain"]
     };
+    static readonly HashSet<string> ServiceNames=new(StringComparer.Ordinal){"OpenAI","Anthropic","Cursor","Windsurf","Perplexity","Ollama","LM Studio","Microsoft Copilot","Google"};
     static bool Hash(string? value)=>value!=null&&Regex.IsMatch(value,@"\A[0-9a-f]{64}\z");
     static bool Event(string? value)
     {
@@ -27,7 +28,7 @@ public static class Baseline
     public static ReviewedBaseline Capture(Snapshot snapshot)
     {
         if(!snapshot.Coverage.Any(x=>x.Source=="processes"&&x.Status=="snapshot-only"))throw new InvalidOperationException("Complete process snapshot required");
-        var result=new ReviewedBaseline(1,snapshot.CapturedAt,snapshot.Processes.Where(x=>Families.Contains(x.App)).GroupBy(x=>x.App).Select(g=>new BaselineFamily(g.Key,g.Select(x=>x.Fingerprint).Where(Hash).Select(x=>x!).Distinct().Order().ToArray(),snapshot.Events.Where(x=>x.App==g.Key).Select(x=>x.Source+"|"+x.Signal+"|"+x.Category).Where(Event).Distinct().Order().ToArray())).ToArray());
+        var result=new ReviewedBaseline(1,snapshot.CapturedAt,snapshot.Processes.Where(x=>Families.Contains(x.App)).GroupBy(x=>x.App).Select(g=>new BaselineFamily(g.Key,g.Select(x=>x.Fingerprint).Where(Hash).Select(x=>x!).Distinct().Order().ToArray(),snapshot.Events.Where(x=>x.App==g.Key).Select(x=>x.Source+"|"+x.Signal+"|"+x.Category).Where(Event).Distinct().Order().ToArray(),snapshot.Connections.Where(x=>x.App==g.Key&&x.ServiceHint!=null&&ServiceNames.Contains(x.ServiceHint)).Select(x=>x.ServiceHint!).Distinct().Order().ToArray())).ToArray());
         Validate(result);return result;
     }
     static void Validate(ReviewedBaseline b)
@@ -35,7 +36,7 @@ public static class Baseline
         if(b.SchemaVersion!=1||b.Families==null||b.Families.Length==0||b.Families.Length>Families.Count)throw new InvalidDataException("Invalid baseline");
         var seen=new HashSet<string>();
         foreach(var f in b.Families){
-            if(f==null||!Families.Contains(f.App)||!seen.Add(f.App)||f.Hashes==null||f.Hashes.Length>128||!f.Hashes.All(Hash)||f.Events==null||f.Events.Length>64||!f.Events.All(Event))throw new InvalidDataException("Invalid baseline family");
+            if(f==null||!Families.Contains(f.App)||!seen.Add(f.App)||f.Hashes==null||f.Hashes.Length>128||!f.Hashes.All(Hash)||f.Events==null||f.Events.Length>64||!f.Events.All(Event)||(f.Services!=null&&(f.Services.Length>ServiceNames.Count||!f.Services.All(ServiceNames.Contains))))throw new InvalidDataException("Invalid baseline family");
         }
     }
     public static ReviewedBaseline Import(string path)
@@ -57,6 +58,7 @@ public static class Baseline
             var old=baseline.Families.SingleOrDefault(x=>x.App==f.App);
             if(old==null){changes.Add(new(f.App,"new-family","Family not in reviewed sample."));continue;}
             if(old.Hashes.Length>0&&f.Hashes.Except(old.Hashes).Any())changes.Add(new(f.App,"new-file-hash","Check authorized updates; not proof of tampering."));
+            foreach(string service in (f.Services??[]).Except(old.Services??[]))changes.Add(new(f.App,"new-service-hint",service+"; not authenticated destination identity."));
             foreach(string e in f.Events.Except(old.Events))changes.Add(new(f.App,"new-event-category",e+"; source coverage may differ."));
         }
         return changes.ToArray();

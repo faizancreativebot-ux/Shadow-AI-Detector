@@ -29,7 +29,8 @@ internal sealed class MainWindow:Window
     readonly Button saveBaseline=new(){Content="Export baseline",Margin=new Thickness(8)};
     readonly Button clearBaseline=new(){Content="Clear baseline",Margin=new Thickness(8)};
     readonly Button clearHistory=new(){Content="Clear saved summaries",Margin=new Thickness(8)};
-    readonly DataGrid history=Grid(),changes=Grid();
+    readonly DataGrid history=Grid(),changes=Grid(),networkHistory=Grid(),installed=Grid();
+    readonly SessionHistory sessionHistory=new();
     readonly string historyPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ShadowAI Detector","compiled-history.sqlite");
     ReviewedBaseline? baseline;
     readonly Button monitor=new(){Content="Start monitoring",Margin=new Thickness(8)};
@@ -57,7 +58,7 @@ internal sealed class MainWindow:Window
         top.Children.Add(toolbar);top.Children.Add(status);
         DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         var tabs=new TabControl();
-        foreach(var (label,grid) in new[]{("Applications",groups),("Processes",processes),("Network",connections),("Activity",activity),("Assessment",reviews),("Coverage",coverage)})
+        foreach(var (label,grid) in new[]{("Installed hints",installed),("Observed connections",networkHistory),("Applications",groups),("Processes",processes),("Network",connections),("Activity",activity),("Assessment",reviews),("Coverage",coverage)})
             tabs.Items.Add(new TabItem{Header=label,Content=grid});
         var reviewPanel=new DockPanel();var reviewButtons=new WrapPanel();
         foreach(var button in new[]{capture,import,saveBaseline,clearBaseline})reviewButtons.Children.Add(button);
@@ -120,11 +121,15 @@ internal sealed class MainWindow:Window
         {
             do {
             using var sample=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);sample.CancelAfter(TimeSpan.FromSeconds(120));
+            var previous=latest;
             latest=await Task.Run(()=>collector.Inspect(options,sample.Token),sample.Token);
+            installed.ItemsSource=latest.Installed;
+            networkHistory.ItemsSource=sessionHistory.Update(latest);
+            changes.ItemsSource=SessionHistory.NetworkChanges(previous,latest);
             groups.ItemsSource=Collector.Group(latest);
             processes.ItemsSource=latest.Processes;connections.ItemsSource=latest.Connections;activity.ItemsSource=latest.Events;reviews.ItemsSource=latest.Assessments;coverage.ItemsSource=latest.Coverage;
             status.Text=$"{latest.Processes.Length} process observations | {latest.Connections.Length} TCP rows | {latest.Events.Length} activity records. Check coverage.";export.IsEnabled=true;
-            if(baseline!=null)try{changes.ItemsSource=Baseline.Compare(baseline,latest);}catch{changes.ItemsSource=null;status.Text+=" Baseline comparison unavailable.";}
+            if(baseline!=null)try{changes.ItemsSource=SessionHistory.NetworkChanges(previous,latest).Concat(Baseline.Compare(baseline,latest)).ToArray();}catch{changes.ItemsSource=null;status.Text+=" Baseline comparison unavailable.";}
             if(save){
                 var report=latest;
                 try{history.ItemsSource=await Task.Run(()=>ShadowAI.HistoryStore.Add(historyPath,report.CapturedAt.ToUnixTimeSeconds(),Collector.Group(report).Length,report.Processes.Length,report.Events.Length,report.Connections.Length,report.Assessments.Count(x=>x.State.StartsWith("review-",StringComparison.Ordinal))));}
