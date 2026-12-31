@@ -47,3 +47,39 @@ jobs:
       - name: Verify offline report in actual Chrome
         if: runner.os == 'Linux' && matrix.node == 24
         run: node scripts/browser-smoke.js
+      - name: Measure synthetic resource usage and actual byte cap
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: node scripts/benchmark.js
+      - name: Checkout pinned corpus mcp-gateway
+        if: runner.os == 'Linux' && matrix.node == 24
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: faizancreativebot-ux/mcp-gateway
+          ref: 7478a361e5b5241e52c4b29084401285feafd124
+          path: validation-inputs/mcp-gateway
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Checkout pinned corpus quickstart-node
+        if: runner.os == 'Linux' && matrix.node == 24
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: openai/openai-quickstart-node
+          ref: 7bcc5204b2ed15930746eb1cffee58d9de6c03f9
+          path: validation-inputs/quickstart-node
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Checkout pinned corpus quickstart-python
+        if: runner.os == 'Linux' && matrix.node == 24
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: openai/openai-quickstart-python
+          ref: 2180c788f6ac6abed41167d95b1daefa5dcee501
+          path: validation-inputs/quickstart-python
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Validate selected labels on real repositories
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: node scripts/validate-corpus.js

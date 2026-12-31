@@ -119,7 +119,7 @@ test('npm aliases and lockfile evidence distinguish declarations from resolution
 });
 test('unsupported and malformed lockfiles mark coverage incomplete',t=>{
   const {root,put}=fixture(t);
-  for(const value of [{lockfileVersion:1,dependencies:{}},{lockfileVersion:3,packages:[]},{lockfileVersion:3,packages:{'node_modules/openai':null}}]){
+  for(const value of [{lockfileVersion:9,dependencies:{}},{lockfileVersion:3,packages:[]},{lockfileVersion:3,packages:{'node_modules/openai':null}}]){
     put('npm-shrinkwrap.json',JSON.stringify(value));assert.equal(scan(root).coverage.complete,false);
   }
 });
@@ -177,4 +177,44 @@ test('full line Python comments do not generate model or endpoint evidence',t=>{
   const {root,put}=fixture(t);
   put('app.py',"# model = 'gpt-4o'\n# https://api.openai.com\nimport anthropic\n");
   assert.deepEqual(ids(scan(root)),['python:anthropic']);
+});
+
+test('legacy npm v1 nested resolved package inventory',t=>{
+  const {root,put}=fixture(t);
+  put('package-lock.json',JSON.stringify({lockfileVersion:1,dependencies:{other:{version:'1',dependencies:{openai:{version:'1'},alias:{version:'npm:@anthropic-ai/sdk@1'}}}}}));
+  const r=scan(root);assert.equal(r.coverage.complete,true);assert.deepEqual(ids(r),['npm:@anthropic-ai/sdk','npm:openai']);
+});
+test('large lockfiles are bounded separately from source files',t=>{
+  const {root,put}=fixture(t);
+  put('package-lock.json',JSON.stringify({lockfileVersion:3,packages:{'node_modules/openai':{version:'1'},'node_modules/other':{description:'x'.repeat(limits.maxFileBytes)}}}));
+  const r=scan(root);assert.equal(r.coverage.complete,true);assert.deepEqual(ids(r),['npm:openai']);
+  put('package-lock.json',Buffer.alloc(limits.maxLockBytes+1,65));
+  assert.equal(scan(root).coverage.complete,false);
+});
+test('invalid binary and UTF-8 bytes count against actual read budget',t=>{
+  const {root,put}=fixture(t);
+  put('a.js',Buffer.from([0,1,2]));put('b.py',Buffer.from([0xc0,0xaf]));put('c.js','');
+  const r=scan(root);assert.equal(r.coverage.complete,false);assert.equal(r.coverage.bytes,5);assert.equal(r.coverage.files,1);
+});
+test('invalid manifest dependency types cannot produce complete inventory',t=>{
+  const {root,put}=fixture(t);
+  put('package.json','{"dependencies":{"openai":null}}');assert.equal(scan(root).coverage.complete,false);
+});
+test('requirements input files and observed catalog additions',t=>{
+  const {root,put}=fixture(t);
+  put('requirements-dev.in','openai>=1\n');put('app.py','DEFAULT_MODEL = "gpt-6.3-astra"\n');put('package.json','{"dependencies":{"@modelcontextprotocol/core":"1"}}');
+  assert.deepEqual(ids(scan(root)),['model:gpt-6.3-astra','npm:@modelcontextprotocol/core','python:openai']);
+});
+test('legacy malformed lock tree and entry bounds are incomplete',t=>{
+  const {root,put}=fixture(t);
+  put('package-lock.json','{"lockfileVersion":1,"dependencies":{"openai":{"dependencies":null}}}');
+  assert.equal(scan(root).coverage.complete,false);
+  const packages={};for(let i=0;i<=limits.maxLockEntries;i++)packages['node_modules/p'+i]={};
+  put('package-lock.json',JSON.stringify({lockfileVersion:3,packages}));
+  assert.equal(scan(root).coverage.complete,false);
+});
+test('unsafe relative evidence paths cannot be approved or snapshotted',t=>{
+  if(process.platform==='win32'){t.skip('Control characters cannot be created in Windows filenames');return;}
+  const {root,put}=fixture(t);put('unsafe\nfile.js',"import x from 'openai';");
+  const r=scan(root);assert.equal(r.coverage.complete,false);assert.equal(r.findings.length,0);assert.throws(()=>candidate(r));
 });

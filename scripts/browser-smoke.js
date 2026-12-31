@@ -25,7 +25,7 @@ try {
   writeFileSync(join(base,'app.py'),'import openai\n');
   writeFileSync(join(head,'app.py'),'import openai\nimport anthropic\n');
   const report=scan(head);report.approval=compare(report,candidate(scan(base)));
-  const path=join(root,'report.html');writeFileSync(path,htmlReport(report,'0.4.0',true));
+  const path=join(root,'report.html');writeFileSync(path,htmlReport(report,JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version,true));
   const profile=join(root,'profile');mkdirSync(profile);
   chrome=spawn(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
   let startupError;chrome.once('error',e=>{startupError=e;});

@@ -1,10 +1,10 @@
 import { constants,lstatSync,openSync,fstatSync,readSync,closeSync } from 'node:fs';
-import { limits, compare, scan } from './scanner.js';
+import { limits, compare, scan, safeEvidencePath } from './scanner.js';
 
 export const snapshotBytes=32*1024*1024;
 const sort=(a,b)=>a<b?-1:a>b?1:0;
 const validId=id=>typeof id==='string'&&/^(?:npm|python|endpoint|model|mcp-server):[a-zA-Z0-9@/._-]{1,200}$/.test(id);
-const validPath=path=>typeof path==='string'&&path.length<=4096&&!/[\x00-\x1f\x7f\\]/.test(path)&&!/^[A-Za-z]:/.test(path)&&path.split('/').every(s=>s&&s!=='.'&&s!=='..');
+const validPath=safeEvidencePath;
 const validSignal=s=>typeof s==='string'&&/^(?:manifest|lock|source|config):[a-zA-Z0-9-]{1,80}$/.test(s);
 const validVersion=v=>typeof v==='string'&&/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(v);
 const key=f=>JSON.stringify([f.id,f.path,f.signal]);

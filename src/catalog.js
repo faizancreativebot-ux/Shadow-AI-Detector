@@ -24,7 +24,7 @@ const entries = [
   ['dspy','framework',[],['dspy']],
   ['instructor','framework',[],['instructor']],
   ['openrouter','provider-sdk',['@openrouter/ai-sdk-provider'],[]],
-  ['mcp','protocol',['@modelcontextprotocol/sdk','@modelcontextprotocol/client','@modelcontextprotocol/server'],['mcp','fastmcp']]
+  ['mcp','protocol',['@modelcontextprotocol/sdk','@modelcontextprotocol/client','@modelcontextprotocol/core','@modelcontextprotocol/server'],['mcp','fastmcp']]
 ];
 export const npm = new Map(), python = new Map();
 export const normalizePython = name => name.toLowerCase().replace(/[-_.]+/g,'-');
@@ -63,9 +63,9 @@ export const endpoints = [
 ].map(([family,host])=>({id:'endpoint:'+host,kind:'provider-endpoint',family,
   pattern:new RegExp('https://'+host.replaceAll('.','\\.')+'(?=[/?#"\\x27\\s]|$)','i')}));
 export const models = [
-  ['openai','gpt-4o-mini'],['openai','gpt-4o'],['openai','gpt-5'],['openai','gpt-4.1'],['openai','gpt-4.1-mini'],
+  ['openai','gpt-4o-mini'],['openai','gpt-4o'],['openai','gpt-5'],['openai','gpt-6.3-astra'],['openai','gpt-4.1'],['openai','gpt-4.1-mini'],
   ['anthropic','claude-sonnet-4-6'],['anthropic','claude-sonnet-4-5'],['anthropic','claude-opus-4-6'],
   ['google-genai','gemini-2.5-pro'],['google-genai','gemini-2.5-flash'],
   ['deepseek','deepseek-chat'],['deepseek','deepseek-reasoner']
 ].map(([family,name])=>({id:'model:'+name,kind:'model-reference',family,
-  pattern:new RegExp('(?:\\bmodel(?:_name)?\\b|["\\x27]model(?:_name)?["\\x27])\\s*[:=]\\s*["\\x27]'+name.replaceAll('.','\\.')+'["\\x27]')}));
+  pattern:new RegExp('(?:\\b(?:model(?:_name)?|DEFAULT_MODEL)\\b|["\\x27]model(?:_name)?["\\x27])\\s*[:=]\\s*["\\x27]'+name.replaceAll('.','\\.')+'["\\x27]')}));

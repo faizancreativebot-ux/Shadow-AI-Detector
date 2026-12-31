@@ -66,7 +66,9 @@ function main(args) {
   }
   if(command==='baseline') {
     if(!report.coverage.complete) {console.error('Incomplete scan; no baseline candidate generated.');return 2;}
-    console.log(JSON.stringify(candidate(report),null,2));return 0;
+    const output=JSON.stringify(candidate(report),null,2);
+    if(Buffer.byteLength(output)+1>8*1024*1024)throw Error('Approval inventory exceeds size limit');
+    console.log(output);return 0;
   }
   if(approved) report.approval=compare(report,policy);
   if(format) printReport(report,format,Boolean(fail&&report.approval?.unapproved.length));

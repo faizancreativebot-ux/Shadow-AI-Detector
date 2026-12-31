@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (development preview)
+
+- Bound actual read bytes even on invalid UTF-8/binary inputs; separate bounded lockfile size and entry limits; reject invalid dependency shapes and unsafe evidence paths.
+- Add legacy npm v1 lockfiles, requirements input files and catalog entries observed in real projects.
+- Add synthetic resource measurement and pinned real-repository labeled acceptance checks; keep unsupported formats explicitly documented.
+
 ## 0.4.0 (development preview)
 
 - Offline searchable HTML inventory, snapshot comparison and PR review reports, with evidence breakdowns and coverage indicators.

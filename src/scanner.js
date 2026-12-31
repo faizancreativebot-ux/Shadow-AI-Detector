@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { parseJsonc, record, npmSpecifier, lockPackageName, maskJsComments } from './formats.js';
 import { npm, python, normalizePython, pythonImport, npmImport, endpoints, models } from './catalog.js';
 
-export const limits = Object.freeze({maxEntries:25000,maxDepth:40,maxFileBytes:1024*1024,maxTotalBytes:64*1024*1024,maxFindings:20000});
+export const limits = Object.freeze({maxEntries:25000,maxDepth:40,maxFileBytes:1024*1024,maxLockBytes:8*1024*1024,maxLockEntries:25000,maxTotalBytes:64*1024*1024,maxFindings:20000});
 const ignored = new Set(['.git','node_modules','.venv','venv','__pycache__','.cache','.next','.turbo','dist','build','coverage','vendor','target','.tox','.pytest_cache']);
 const configNames=new Set(['mcp.json','.mcp.json','claude_desktop_config.json']);
 const jsExt=new Set(['.js','.jsx','.mjs','.cjs','.ts','.tsx','.mts','.cts']);
@@ -23,13 +23,13 @@ function typeOfFile(name,rel) {
   if(n==='deno.json'||n==='deno.jsonc') return 'deno';
   if(n==='opencode.json'||n==='opencode.jsonc') return 'opencode';
   if(/(^|\/)\.gemini\/settings\.json$/i.test(rel)) return 'gemini';
-  if(/^requirements(?:[-_.][a-z0-9_-]+)*\.txt$/.test(n)) return 'requirements';
+  if(/^requirements(?:[-_.][a-z0-9_-]+)*\.(?:txt|in)$/.test(n)) return 'requirements';
   if(configNames.has(n)) return 'mcp';
   if(jsExt.has(ext)) return 'js';
   if(ext==='.py') return 'py';
   return null;
 }
-function readBounded(path,root,max) {
+function readBounded(path,root,max,onRead) {
   // The scanner is intended for a quiescent, trusted checkout. Never execute it.
   const before=lstatSync(path);
   if(!before.isFile() || before.isSymbolicLink() || !inside(root,realpathSync(path))) throw Error('unsafe-file');
@@ -41,14 +41,14 @@ function readBounded(path,root,max) {
     const info=fstatSync(fd);
     if(!info.isFile() || info.dev!==before.dev || info.ino!==before.ino) throw Error('file-changed');
     if(info.size>max) throw Error('file-limit');
-    const buf=Buffer.alloc(max+1);
+    const buf=Buffer.alloc(info.size);
     let n=0;
     while(n<buf.length) {
       const got=readSync(fd,buf,n,buf.length-n,null);
       if(got===0) break;
-      n+=got;
+      n+=got;onRead(got);
     }
-    if(n>max) throw Error('file-limit');
+    if(n!==info.size||fstatSync(fd).size!==info.size) throw Error('file-changed');
     if(buf.subarray(0,n).includes(0)) throw Error('binary-file');
     const text=new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,n));
     return {text,bytes:n};
@@ -59,6 +59,7 @@ function npmFields(manifest,emit,prefix='manifest:') {
     if(!Object.hasOwn(manifest,field))continue;
     const deps=record(manifest[field]);
     for(const [name,value] of Object.entries(deps)) {
+      if(typeof value!=='string')throw Error('invalid-dependency');
       if(npm.has(name))emit(npm.get(name),prefix+field,null);
       const alias=npmSpecifier(value);
       if(alias&&npm.has(alias))emit(npm.get(alias),prefix+'npm-alias',null);
@@ -85,7 +86,24 @@ function detect(type,text,emit) {
   if(type==='npm') {npmFields(record(JSON.parse(text)),emit);return;}
   if(type==='npm-lock') {
     const lock=record(JSON.parse(text));
+    if(lock.lockfileVersion===1) {
+      // Legacy npm dependency tree. Iterate, never recurse into arbitrary JSON.
+      const stack=[Object.entries(record(lock.dependencies))];let visited=0;
+      while(stack.length) {
+        const entries=stack.pop();
+        for(const [name,value] of entries) {
+          if(++visited>limits.maxLockEntries)throw Error('lock-entry-limit');
+          const info=record(value);
+          const actual=npmSpecifier(info.version)??name;
+          const asset=npm.get(actual);
+          if(asset)emit(asset,'lock:resolved-npm',null);
+          if(Object.hasOwn(info,'dependencies'))stack.push(Object.entries(record(info.dependencies)));
+        }
+      }
+      return;
+    }
     if(![2,3].includes(lock.lockfileVersion))throw Error('unsupported-lockfile');
+    if(Object.keys(record(lock.packages)).length>limits.maxLockEntries)throw Error('lock-entry-limit');
     for(const [path,info] of Object.entries(record(lock.packages))) {
       record(info);
       const installed=lockPackageName(path);
@@ -220,12 +238,13 @@ export function scan(rootInput='.') {
       if(!entry.isFile()) {coverage.excluded++;continue;}
       const type=typeOfFile(basename(path),rel);
       if(!type) {coverage.excluded++;continue;}
+      if(!safeEvidencePath(rel)){warn('invalid-evidence-path',JSON.stringify(rel));continue;}
       const remaining=limits.maxTotalBytes-coverage.bytes;
       if(remaining<=0) {stop('total-byte-limit',rel);return;}
       let data;
-      try {data=readBounded(path,root,Math.min(remaining,limits.maxFileBytes));}
+      try {data=readBounded(path,root,Math.min(remaining,['npm-lock','pip-lock'].includes(type)?limits.maxLockBytes:limits.maxFileBytes),n=>{coverage.bytes+=n;});}
       catch {warn('eligible-file-not-read',rel);continue;}
-      coverage.files++;coverage.bytes+=data.bytes;
+      coverage.files++;
       try {
         detect(type,data.text,(asset,signal,line)=>{
           const key=JSON.stringify([asset.id,rel,signal]);
@@ -243,6 +262,7 @@ export function scan(rootInput='.') {
   return {schemaVersion:1,findings,coverage,warnings};
 }
 
+export const safeEvidencePath=path=>typeof path==='string'&&path.length<=4096&&!/[\x00-\x1f\x7f\\]/.test(path)&&!/^[A-Za-z]:/.test(path)&&path.split('/').every(s=>s&&s!=='.'&&s!=='..');
 const approvalKey=f=>JSON.stringify([f.id,f.path]);
 export function candidate(report) {
   if(!report.coverage.complete) throw Error('Cannot create candidate from incomplete scan');
@@ -254,8 +274,7 @@ export function compare(report,policy) {
   const keys=new Set();
   for(const item of policy.approved) {
     if(!object(item)||typeof item.id!=='string'||! /^(?:npm|python|endpoint|model|mcp-server):[a-zA-Z0-9@/._-]{1,200}$/.test(item.id)||
-      typeof item.path!=='string'||item.path.length>4096||item.path.includes('\\')||/[\x00-\x1f\x7f]/.test(item.path)||
-      item.path.split('/').some(s=>!s||s==='.'||s==='..')||/^[A-Za-z]:/.test(item.path)) throw Error('Invalid approval entry');
+      !safeEvidencePath(item.path)) throw Error('Invalid approval entry');
     const key=approvalKey(item);if(keys.has(key)) throw Error('Duplicate approval entry');keys.add(key);
   }
   const actual=new Set(report.findings.map(approvalKey));
