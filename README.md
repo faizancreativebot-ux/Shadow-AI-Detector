@@ -23,7 +23,7 @@ node src/cli.js scan /path/to/project --json
 
 ## Windows desktop preview
 
-The 0.9 development preview adds grouped application families, recognized parent PID hints, deduplicated optional hashes and versions, AppX name hints, session-keyed destination tokens, bounded connection observation history, snapshot novelty and per-family privacy review states. These are sampled observations, not full native event streaming, running-memory identity or proof of disclosure. A CI-compiled, optional native support library handles device path aliases and cache-only on-disk file signature verification; the preview remains unsigned.
+The 0.9 development preview adds grouped application families, recognized parent PID hints, deduplicated optional hashes and versions, AppX name hints, session-keyed destination tokens, bounded connection observation history, snapshot novelty, manually reviewed baseline comparison, opt-in persistent SQLite aggregate summaries and per-family privacy review states. These are sampled observations, not full native event streaming, running-memory identity or proof of disclosure. A CI-compiled, optional native support library handles device path aliases and cache-only on-disk file signature verification; the preview remains unsigned.
 
 Double-click `Start-ShadowAI.cmd` in the reviewed checkout or extracted package. The native WPF window provides application inventory, sampled activity, network observations, privacy review signals, source coverage, in-memory history and repository scanning. Monitoring is explicitly started and stopped in the foreground. No service or installer is required. See [desktop documentation](docs/desktop.md).
 

@@ -10,21 +10,39 @@ Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System
 $reader=[System.Xml.XmlNodeReader]::new($xaml)
 try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Close()}
 $ui=@{}
-foreach($name in @('SavedHistoryGrid','SavedHistoryStatus','PersistOption','ClearHistoryButton','AppGrid','AssessmentGrid','ChangeGrid','ConnectionHistoryGrid','VersionLabel','SessionLabel','StatusLabel','InspectButton','StartButton','StopButton','ExportButton','ProcessCount','EventCount','ConnectionCount','AlertCount','InstalledLabel','CoverageGrid','ProcessGrid','EventGrid','NetworkGrid','AlertGrid','HistoryGrid','RepoPath','BrowseButton','ScanButton','ExportCodeButton','CodeStatus','CodeGrid','EventsOption','NetworkOption','HashOption','DescendantsOption','CustomProcess','ProtectedFolder','MinutesInput','IntervalInput')){
+foreach($name in @('BaselineStatus','CaptureBaselineButton','ImportBaselineButton','ExportBaselineButton','ClearBaselineButton','SavedHistoryGrid','SavedHistoryStatus','PersistOption','ClearHistoryButton','AppGrid','AssessmentGrid','ChangeGrid','ConnectionHistoryGrid','VersionLabel','SessionLabel','StatusLabel','InspectButton','StartButton','StopButton','ExportButton','ProcessCount','EventCount','ConnectionCount','AlertCount','InstalledLabel','CoverageGrid','ProcessGrid','EventGrid','NetworkGrid','AlertGrid','HistoryGrid','RepoPath','BrowseButton','ScanButton','ExportCodeButton','CodeStatus','CodeGrid','EventsOption','NetworkOption','HashOption','DescendantsOption','CustomProcess','ProtectedFolder','MinutesInput','IntervalInput')){
     $ui[$name]=$window.FindName($name)
     if($null -eq $ui[$name]){throw "Missing interface element: $name"}
 }
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Import-Module (Join-Path $root 'src\endpoint\Intelligence.psm1') -Force
+Import-Module (Join-Path $root 'src\endpoint\Baseline.psm1') -Force
 $version=(Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw|ConvertFrom-Json).version
 $ui.VersionLabel.Text="v$version desktop preview"
 $historyPath=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'ShadowAI Detector/history.sqlite'
-$script:state=@{job=$null;kind='';monitor=$false;options=$null;next=[datetime]::MaxValue;deadline=[datetime]::MaxValue;latest=$null;code=$null;history=@();networkHistory=@{};observationKey=(New-ObservationKey)}
+$script:state=@{job=$null;kind='';monitor=$false;options=$null;next=[datetime]::MaxValue;deadline=[datetime]::MaxValue;latest=$null;code=$null;history=@();baseline=$null;networkHistory=@{};observationKey=(New-ObservationKey)}
 function Set-Rows($control,$rows){$control.ItemsSource=@($rows)}
 function Render-Endpoint($report){
     if($report.type -ne 'shadow-ai-endpoint' -or $report.schemaVersion -ne 1){throw 'Invalid endpoint report'}
     $previous=$script:state.latest
     $changes=@(Compare-ObservedSnapshots $previous $report)+@(Compare-NetworkObservations $previous $report)
+    $reviewed=@()
+    if($script:state.baseline){
+        try{
+            $reviewed=@(Compare-ReviewedBaseline $script:state.baseline $report)
+            $ui.BaselineStatus.Text='Reviewed baseline active | '+$reviewed.Count+' positive changes; not proof of a threat.'
+        }catch{$ui.BaselineStatus.Text='Baseline comparison unavailable for this snapshot.'}
+    }
+    $changes=@($changes)+@($reviewed)
+    $report|Add-Member -NotePropertyName baselineChanges -NotePropertyValue @($reviewed) -Force
+    foreach($assessment in @($report.assessment)){
+        if($assessment.status -in @('insufficient-telemetry','observations-only') -and @($reviewed|Where-Object{$_.app -eq $assessment.app}).Count){
+            $assessment.status='review-baseline-change'
+            $assessment.reason='Positive difference from reviewed sample; telemetry gaps remain.'
+            $assessment.action='Review authorized application updates and the Changes tab. No disclosure is established.'
+        }
+    }
+
     Update-NetworkHistory $script:state.networkHistory @($report.connections) ([datetime]$report.collectedAt)
     $script:state.latest=$report
     $ui.ProcessCount.Text=[string]@($report.applications).Count
@@ -54,6 +72,7 @@ function Render-Endpoint($report){
         }catch{$ui.SavedHistoryStatus.Text='Local storage unavailable; session-only history retained.'}
     }
     $ui.ExportButton.IsEnabled=$true
+    $ui.CaptureBaselineButton.IsEnabled=$true
     $ui.StatusLabel.Text="Snapshot $($report.collectedAt) UTC. Coverage is limited; review source states."
     if(@($report.alerts).Count){$ui.StatusLabel.Text='Privacy review signals observed in latest snapshot. See Privacy alerts.'}
 }
@@ -133,6 +152,32 @@ $ui.StartButton.Add_Click({
     }catch{$script:state.monitor=$false;Update-Controls;Show-Problem 'Monitoring could not start. Check settings.'}
 })
 $ui.StopButton.Add_Click({Stop-Collection})
+$ui.CaptureBaselineButton.Add_Click({
+    if($script:state.job -or $script:state.monitor){Show-Problem 'Stop monitoring before capturing a reviewed baseline.';return}
+    if([System.Windows.MessageBox]::Show($window,'Use this sampled evidence as a reviewed comparison reference? It does not approve applications or establish safety.','Shadow AI Detector',[System.Windows.MessageBoxButton]::YesNo) -ne [System.Windows.MessageBoxResult]::Yes){return}
+    try{
+        $script:state.baseline=New-ReviewedBaseline $script:state.latest
+        $ui.BaselineStatus.Text='Reviewed comparison reference captured. Export explicitly to reuse in another session.'
+        $ui.ExportBaselineButton.IsEnabled=$true
+    }catch{Show-Problem 'Capture requires a successful uncapped process snapshot with recognized families.'}
+})
+$ui.ImportBaselineButton.Add_Click({
+    if($script:state.job -or $script:state.monitor){Show-Problem 'Stop monitoring before importing a baseline.';return}
+    $dialog=[Microsoft.Win32.OpenFileDialog]::new()
+    $dialog.Filter='Reviewed JSON baseline (*.json)|*.json';$dialog.CheckFileExists=$true
+    if($dialog.ShowDialog($window) -eq $true){
+        try{
+            $script:state.baseline=Import-ReviewedBaseline $dialog.FileName
+            $ui.BaselineStatus.Text='Reviewed baseline loaded. Comparison applies to the next snapshot.'
+            $ui.ExportBaselineButton.IsEnabled=$true
+        }catch{Show-Problem 'The baseline could not be validated. No new reference was loaded.'}
+    }
+})
+$ui.ExportBaselineButton.Add_Click({try{Save-Report $script:state.baseline 'shadow-ai-reviewed-baseline.json'}catch{Show-Problem 'Baseline export failed.'}})
+$ui.ClearBaselineButton.Add_Click({
+    if($script:state.job -or $script:state.monitor){Show-Problem 'Stop monitoring before clearing the baseline.';return}
+    $script:state.baseline=$null;$ui.BaselineStatus.Text='No reviewed baseline active.';$ui.ExportBaselineButton.IsEnabled=$false
+})
 $ui.ClearHistoryButton.Add_Click({
     if($script:state.monitor -or $script:state.job){Show-Problem 'Stop monitoring before clearing saved summaries.';return}
     if([System.Windows.MessageBox]::Show($window,'Clear the saved summary rows on this device? This is not forensic erasure.','Shadow AI Detector',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question) -ne [System.Windows.MessageBoxResult]::Yes){return}

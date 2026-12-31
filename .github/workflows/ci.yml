@@ -37,6 +37,10 @@ jobs:
         if: runner.os == 'Windows' && matrix.node == 24
         shell: pwsh
         run: ./test/history-native.test.ps1
+      - name: Reviewed baseline validation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./test/baseline.test.ps1
       - name: Application intelligence and privacy decisions
         if: runner.os == 'Windows'
         shell: pwsh

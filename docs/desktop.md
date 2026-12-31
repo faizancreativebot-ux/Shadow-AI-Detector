@@ -20,3 +20,7 @@ Windows PowerShell 5.1 and WPF are built into supported Windows installations. N
 This is a native WPF preview using the existing PowerShell/Node engines rather than Tauri/Rust. It is not a continuous kernel event stream, a system tray agent, an MSI installer, an authenticated publisher inventory or an independent endpoint security assessment. No complete visibility into hidden modules, screen capture, clipboard use, file reads or encrypted data transfer is claimed. See endpoint.md for telemetry limitations. CI validates synthetic WPF rendering, a real foreground worker and stop controls, separately from actual Windows telemetry source tests; local interactive acceptance is still required.
 
 The window can be closed without leaving a scheduled monitoring task. Worker cancellation is best effort while an OS operation is in flight. Reports may contain sensitive application names, timestamps and repository paths; save them only where intended.
+
+## Reviewed comparison reference
+
+In Changes, stop monitoring and explicitly capture a reviewed baseline, or import a previously reviewed local baseline JSON. Export is user initiated. The reference contains recognized families, optional executable hashes, standard event categories and event-backed service hints. It does not contain raw paths, custom folder labels, private endpoint tokens or WMI diagnostic strings. New observations prompt review but do not establish a malicious application or approved behaviour. Clear the reference when scope changes.
