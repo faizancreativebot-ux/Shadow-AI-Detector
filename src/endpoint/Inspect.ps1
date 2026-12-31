@@ -45,6 +45,7 @@ if($IncludeEvents){
 }
 $coverage+= [pscustomobject]@{source='native-path-mapping';status=if($nativeAvailable){'current-volume-aliases'}elseif($IncludeEvents -or $IncludeFingerprint){'unavailable'}else{'not-requested'};count=@($driveCache.Values|Where-Object{$_}).Count}
 $coverage+= [pscustomobject]@{source='protected-folders';status=if($ProtectedFolder.Count){'standard-and-user-selected-folders'}else{'standard-folders-only'};count=$folders.Count}
+$lineageTruncated=$false
 try {
     $all=@(Get-CimInstance Win32_Process -Filter "SessionId = $session" -Property Name,ProcessId,ParentProcessId,CreationDate,ExecutablePath -ErrorAction Stop)
     $unverified=0;$capped=$false;$descendantCount=0;$lineageTruncated=$false

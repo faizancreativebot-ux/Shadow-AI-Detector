@@ -10,7 +10,7 @@ Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System
 $reader=[System.Xml.XmlNodeReader]::new($xaml)
 try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Close()}
 $ui=@{}
-foreach($name in @('AppGrid','AssessmentGrid','ChangeGrid','ConnectionHistoryGrid','VersionLabel','SessionLabel','StatusLabel','InspectButton','StartButton','StopButton','ExportButton','ProcessCount','EventCount','ConnectionCount','AlertCount','InstalledLabel','CoverageGrid','ProcessGrid','EventGrid','NetworkGrid','AlertGrid','HistoryGrid','RepoPath','BrowseButton','ScanButton','ExportCodeButton','CodeStatus','CodeGrid','EventsOption','NetworkOption','HashOption','DescendantsOption','CustomProcess','ProtectedFolder','MinutesInput','IntervalInput')){
+foreach($name in @('SavedHistoryGrid','SavedHistoryStatus','PersistOption','ClearHistoryButton','AppGrid','AssessmentGrid','ChangeGrid','ConnectionHistoryGrid','VersionLabel','SessionLabel','StatusLabel','InspectButton','StartButton','StopButton','ExportButton','ProcessCount','EventCount','ConnectionCount','AlertCount','InstalledLabel','CoverageGrid','ProcessGrid','EventGrid','NetworkGrid','AlertGrid','HistoryGrid','RepoPath','BrowseButton','ScanButton','ExportCodeButton','CodeStatus','CodeGrid','EventsOption','NetworkOption','HashOption','DescendantsOption','CustomProcess','ProtectedFolder','MinutesInput','IntervalInput')){
     $ui[$name]=$window.FindName($name)
     if($null -eq $ui[$name]){throw "Missing interface element: $name"}
 }
@@ -18,6 +18,7 @@ $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Import-Module (Join-Path $root 'src\endpoint\Intelligence.psm1') -Force
 $version=(Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw|ConvertFrom-Json).version
 $ui.VersionLabel.Text="v$version desktop preview"
+$historyPath=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'ShadowAI Detector/history.sqlite'
 $script:state=@{job=$null;kind='';monitor=$false;options=$null;next=[datetime]::MaxValue;deadline=[datetime]::MaxValue;latest=$null;code=$null;history=@();networkHistory=@{};observationKey=(New-ObservationKey)}
 function Set-Rows($control,$rows){$control.ItemsSource=@($rows)}
 function Render-Endpoint($report){
@@ -40,9 +41,18 @@ function Render-Endpoint($report){
     Set-Rows $ui.EventGrid $report.events
     Set-Rows $ui.NetworkGrid $report.connections
     Set-Rows $ui.AlertGrid $report.alerts
-    $summary=[pscustomobject]@{time=$report.collectedAt;apps=@($report.processes).Count;events=@($report.events).Count;connections=@($report.connections).Count;alerts=@($report.alerts).Count}
+    $summary=[pscustomobject]@{time=$report.collectedAt;apps=@($report.applications).Count;processes=@($report.processes).Count;events=@($report.events).Count;connections=@($report.connections).Count;alerts=@($report.alerts).Count}
     $script:state.history=@(@($summary)+@($script:state.history)|Select-Object -First 20)
     Set-Rows $ui.HistoryGrid $script:state.history
+    if($script:state.options -and $script:state.options.persist){
+        try{
+            if(-not (Initialize-NativeSupport)){throw 'Native support unavailable'}
+            $utc=([DateTimeOffset]([datetime]$report.collectedAt)).ToUnixTimeSeconds()
+            $saved=@([ShadowAI.HistoryStore]::Add($historyPath,$utc,$summary.apps,$summary.processes,$summary.events,$summary.connections,$summary.alerts))
+            Set-Rows $ui.SavedHistoryGrid $saved
+            $ui.SavedHistoryStatus.Text='Local summaries retained: '+$saved.Count+' (maximum 200 and 30 days; pruned when storing).'
+        }catch{$ui.SavedHistoryStatus.Text='Local storage unavailable; session-only history retained.'}
+    }
     $ui.ExportButton.IsEnabled=$true
     $ui.StatusLabel.Text="Snapshot $($report.collectedAt) UTC. Coverage is limited; review source states."
     if(@($report.alerts).Count){$ui.StatusLabel.Text='Privacy review signals observed in latest snapshot. See Privacy alerts.'}
@@ -73,10 +83,11 @@ function Read-Options {
     if($name -and $name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9 ._()-]{0,79}\.exe$'){throw 'Use an exact executable basename.'}
     $folder=$ui.ProtectedFolder.Text.Trim()
     if($folder -and ($folder -notmatch '^[a-zA-Z]:\\' -or $folder.Contains('..') -or $folder.Contains('*') -or $folder.Contains('?'))){throw 'Use an absolute local folder without wildcards.'}
-    return @{minutes=$minutes;interval=$interval;name=$name;folder=$folder;events=[bool]$ui.EventsOption.IsChecked;network=[bool]$ui.NetworkOption.IsChecked;fingerprint=[bool]$ui.HashOption.IsChecked;descendants=[bool]$ui.DescendantsOption.IsChecked}
+    return @{minutes=$minutes;interval=$interval;name=$name;folder=$folder;events=[bool]$ui.EventsOption.IsChecked;network=[bool]$ui.NetworkOption.IsChecked;fingerprint=[bool]$ui.HashOption.IsChecked;descendants=[bool]$ui.DescendantsOption.IsChecked;persist=[bool]$ui.PersistOption.IsChecked}
 }
 function Start-Inspection($options) {
     if($null -ne $script:state.job){return}
+    $script:state.options=$options
     $script:state.kind='endpoint'
     $script:state.job=Start-Job -ScriptBlock {
         param($collector,$o,$key)
@@ -122,6 +133,16 @@ $ui.StartButton.Add_Click({
     }catch{$script:state.monitor=$false;Update-Controls;Show-Problem 'Monitoring could not start. Check settings.'}
 })
 $ui.StopButton.Add_Click({Stop-Collection})
+$ui.ClearHistoryButton.Add_Click({
+    if($script:state.monitor -or $script:state.job){Show-Problem 'Stop monitoring before clearing saved summaries.';return}
+    if([System.Windows.MessageBox]::Show($window,'Clear the saved summary rows on this device? This is not forensic erasure.','Shadow AI Detector',[System.Windows.MessageBoxButton]::YesNo,[System.Windows.MessageBoxImage]::Question) -ne [System.Windows.MessageBoxResult]::Yes){return}
+    try{
+        if(-not (Initialize-NativeSupport)){throw 'Native support unavailable'}
+        [ShadowAI.HistoryStore]::Clear($historyPath)
+        Set-Rows $ui.SavedHistoryGrid @()
+        $ui.SavedHistoryStatus.Text='Saved summary rows cleared.'
+    }catch{Show-Problem 'Saved summaries could not be cleared.'}
+})
 $ui.ExportButton.Add_Click({try{Save-Report $script:state.latest 'shadow-ai-endpoint.json'}catch{Show-Problem 'Export failed.'}})
 $ui.ExportCodeButton.Add_Click({try{Save-Report $script:state.code 'shadow-ai-code.json'}catch{Show-Problem 'Export failed.'}})
 $ui.BrowseButton.Add_Click({

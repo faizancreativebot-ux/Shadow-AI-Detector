@@ -4,7 +4,7 @@ $native=Join-Path $root 'src/endpoint/native'
 $compiler=Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if(-not (Test-Path -LiteralPath $compiler)){throw 'Windows .NET Framework compiler missing'}
 $out=Join-Path $native 'ShadowAI.NativeSupport.dll'
-& $compiler /nologo /target:library /optimize+ "/out:$out" (Join-Path $native 'NativeSupport.cs')
+& $compiler /nologo /target:library /optimize+ "/out:$out" (Join-Path $native 'NativeSupport.cs') (Join-Path $native 'HistoryStore.cs')
 if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $out)){throw 'Native support compilation failed'}
 Add-Type -Path $out -ErrorAction Stop
 $drive=[IO.Path]::GetPathRoot($env:SystemRoot).Substring(0,2)

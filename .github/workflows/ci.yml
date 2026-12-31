@@ -33,6 +33,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./test/endpoint.test.ps1
+      - name: Actual system SQLite history
+        if: runner.os == 'Windows' && matrix.node == 24
+        shell: pwsh
+        run: ./test/history-native.test.ps1
       - name: Application intelligence and privacy decisions
         if: runner.os == 'Windows'
         shell: pwsh
