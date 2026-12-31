@@ -17,10 +17,11 @@ foreach($name in $ProcessName) {
     if($name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9 ._()-]{0,79}\.exe$'){throw 'Supply exact executable basenames only.'}
 }
 Import-Module (Join-Path $PSScriptRoot 'Privacy.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Intelligence.psm1') -Force
 $started=[datetime]::UtcNow
 $owner=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $session=(Get-Process -Id $PID).SessionId
-$processes=@{};$inventory=@();$installed=@();$coverage=@();$events=@();$connections=@()
+$processes=@{};$binaryCache=@{};$inventory=@();$installed=@();$coverage=@();$events=@();$connections=@()
 $folders=@{}
 foreach($folder in @(@('documents','MyDocuments'),@('desktop','DesktopDirectory'),@('pictures','MyPictures'))) {
     $path=[Environment]::GetFolderPath([Environment+SpecialFolder]$folder[1])
@@ -47,26 +48,27 @@ try {
             $time=([datetime]$p.CreationDate).ToUniversalTime()
             $instance=([string]$p.ProcessId)+':'+$time.Ticks
             $processes[[string]$p.ProcessId]=@{app=$family;path=[string]$p.ExecutablePath;started=$time;instance=$instance}
-            $entry=[ordered]@{app=$family;executable=[string]$p.Name;processId=[uint32]$p.ProcessId;started=$time.ToString('o');identity='name-hint-current-user';fingerprint=$null}
-            if($IncludeFingerprint -and $inventory.Count -lt 8) {
-                try {
-                    $file=Get-Item -LiteralPath $p.ExecutablePath -ErrorAction Stop
-                    if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 268435456 -or $file.FullName -notmatch '^[a-zA-Z]:\\'){throw 'Unsupported executable path'}
-                    $drive=[IO.DriveInfo]::new($file.FullName.Substring(0,3))
-                    if($drive.DriveType -ne [IO.DriveType]::Fixed){throw 'Not a fixed local drive'}
-                    # Reject ancestor reparse points to avoid traversing redirected paths.
-                    $dir=$file.Directory
-                    while($dir){if($dir.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Redirected path'};$dir=$dir.Parent}
-                    $entry.fingerprint=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-                } catch {$entry.fingerprint=$null}
+            $entry=[ordered]@{app=$family;executable=[string]$p.Name;processId=[uint32]$p.ProcessId;parentProcessId=[uint32]$p.ParentProcessId;parentHint=$null;started=$time.ToString('o');identity='name-hint-current-user';fingerprint=$null;version=$null;metadataStatus='not-requested'}
+            if($IncludeFingerprint){
+                $cacheKey=[string]$p.ExecutablePath
+                if(-not $binaryCache.ContainsKey($cacheKey) -and $binaryCache.Count -lt 8){
+                    $binaryCache[$cacheKey]=Get-LocalBinaryMetadata $cacheKey $true
+                }
+                if($binaryCache.ContainsKey($cacheKey)){
+                    $meta=$binaryCache[$cacheKey];$entry.fingerprint=$meta.fingerprint;$entry.version=$meta.version;$entry.metadataStatus=$meta.metadataStatus
+                }else{$entry.metadataStatus='unique-binary-limit'}
             }
             $inventory+= [pscustomobject]$entry
         } catch {$unverified++}
     }
     $coverage+= [pscustomobject]@{source='current-user-processes';status=if($capped){'process-limit-reached'}elseif($unverified){'partial-identity'}else{'snapshot-only'};count=$inventory.Count;unverified=$unverified}
 } catch {$coverage+= [pscustomobject]@{source='current-user-processes';status='unavailable';count=0}}
+$known=@{}
+foreach($row in $inventory){$known[[string]$row.processId]=$row}
+foreach($row in $inventory){$row.parentHint=Resolve-ParentHint $row $known}
+$coverage+= [pscustomobject]@{source='process-lineage';status='recognized-process-parent-hints-only';count=@($inventory|Where-Object{$null -ne $_.parentHint}).Count}
 if($IncludeFingerprint){
-    $coverage+= [pscustomobject]@{source='executable-fingerprint';status='bounded-best-effort';count=@($inventory|Where-Object{$_.fingerprint}).Count}
+    $coverage+= [pscustomobject]@{source='executable-fingerprint';status='bounded-unique-binaries';count=@($binaryCache.Values|Where-Object{$_.fingerprint}).Count}
 }else{$coverage+= [pscustomobject]@{source='executable-fingerprint';status='not-requested';count=0}}
 # Installed application hints, not proof of running software or publisher identity.
 try {
@@ -82,6 +84,13 @@ try {
     $installed=@($installed|Sort-Object -Unique)
     $coverage+= [pscustomobject]@{source='uninstall-registry';status='best-effort-name-hints';count=$installed.Count}
 } catch {$coverage+= [pscustomobject]@{source='uninstall-registry';status='unavailable';count=0}}
+# Current-user AppX package name hints only. No all-users inventory or elevation.
+try{
+    $packages=@(Get-AppxPackage -ErrorAction Stop)
+    $packageHints=@(foreach($package in $packages){Get-PackageFamily ([string]$package.Name)})
+    $installed=@(@($installed)+@($packageHints)|Sort-Object -Unique)
+    $coverage+= [pscustomobject]@{source='current-user-appx';status='best-effort-package-hints';count=@($packageHints|Sort-Object -Unique).Count}
+}catch{$coverage+= [pscustomobject]@{source='current-user-appx';status='unavailable';count=0}}
 if($IncludeNetwork) {
     try {
         foreach($c in @(Get-NetTCPConnection -State Established -ErrorAction Stop)){
@@ -132,7 +141,7 @@ if($IncludeEvents) {
                     else{$status='unavailable-or-partial'}
                 }
                 if($count -ge $MaxEvents){$status='sample-limit-reached'}
-                if($parseErrors){$status='partial-parse-errors'}
+                if($parseErrors){$status='partial-parse-errors'}elseif($count -gt 0 -and $matched -eq 0 -and $status -eq 'sampled-configuration-unknown'){$status='sampled-no-attributed-events'}
             }
         }catch{}
         $coverage+= [pscustomobject]@{source=$channel.source;status=$status;recordsExamined=$count;count=$matched;parseErrors=$parseErrors}
@@ -152,9 +161,11 @@ foreach($key in @($processes.Keys)) {
 $events=@($events|Where-Object{$valid.ContainsKey([string]$_.processId)})
 $connections=@($connections|Where-Object{$valid.ContainsKey([string]$_.processId)})
 $alerts=@(Get-PrivacyAlerts $events)
+$applications=@(Get-ProcessGroups $inventory)
+$assessment=@(Get-PrivacyAssessment $inventory $events $alerts $coverage)
 [pscustomobject]@{
     schemaVersion=1;type='shadow-ai-endpoint';mode='foreground-snapshot';collectedAt=$started.ToString('o')
     scope='current-user recognized or explicitly selected processes; existing telemetry only'
-    installedHints=@($installed);processes=@($inventory);connections=@($connections);events=@($events);alerts=@($alerts);coverage=@($coverage)
+    installedHints=@($installed);applications=@($applications);assessment=@($assessment);processes=@($inventory);connections=@($connections);events=@($events);alerts=@($alerts);coverage=@($coverage)
     limitations=@('Name matches are not verified publisher identity.','No complete file-read or system-query visibility.','No data transmission confirmation.','No raw file paths, document content, registry values, command lines, usernames, DNS names or IP addresses in output.','No audit settings changed. Missing telemetry is not evidence of safety.')
 }|ConvertTo-Json -Depth 8

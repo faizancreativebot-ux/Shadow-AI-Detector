@@ -1,0 +1,101 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+function Get-ProcessGroups {
+    param([object[]]$Rows)
+    foreach($group in @($Rows|Group-Object app|Sort-Object Name)){
+        $r=@($group.Group)
+        $hashes=@($r|Where-Object{$_.fingerprint}|ForEach-Object{$_.fingerprint}|Sort-Object -Unique)
+        $versions=@($r|Where-Object{$_.version}|ForEach-Object{$_.version}|Sort-Object -Unique)
+        [pscustomobject]@{app=$group.Name;processCount=$r.Count;distinctHashes=$hashes.Count;fingerprintedProcesses=@($r|Where-Object{$_.fingerprint}).Count;versions=($versions -join ', ');identity='family-name-hint';processIds=(@($r|ForEach-Object{$_.processId}) -join ', ')}
+    }
+}
+function Resolve-ParentHint {
+    param($Child,[hashtable]$Known)
+    $key=[string]$Child.parentProcessId
+    if($Known.ContainsKey($key)){
+        $parent=$Known[$key]
+        if($parent.processId -ne $Child.processId -and ([datetime]$parent.started) -le ([datetime]$Child.started)){
+            return [uint32]$parent.processId
+        }
+    }
+    return $null
+}
+function Get-LocalBinaryMetadata {
+    param([string]$Path,[bool]$Hash)
+    $result=[ordered]@{fingerprint=$null;version=$null;metadataStatus='unavailable'}
+    try{
+        if($Path -notmatch '^[a-zA-Z]:\\'){return [pscustomobject]$result}
+        $file=Get-Item -LiteralPath $Path -ErrorAction Stop
+        if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 268435456){return [pscustomobject]$result}
+        if(([IO.DriveInfo]::new($file.FullName.Substring(0,3))).DriveType -ne [IO.DriveType]::Fixed){return [pscustomobject]$result}
+        $dir=$file.Directory
+        while($dir){if($dir.Attributes -band [IO.FileAttributes]::ReparsePoint){return [pscustomobject]$result};$dir=$dir.Parent}
+        $version=[string]$file.VersionInfo.FileVersion
+        if($version -match '^[0-9][0-9. ,]{0,63}$'){$result.version=$version}
+        if($Hash){$result.fingerprint=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+        $after=Get-Item -LiteralPath $file.FullName -ErrorAction Stop
+        if($after.Length -ne $file.Length -or $after.LastWriteTimeUtc -ne $file.LastWriteTimeUtc){return [pscustomobject]@{fingerprint=$null;version=$null;metadataStatus='changed-during-read'}}
+        $result.metadataStatus='on-disk-metadata-only'
+    }catch{$result.fingerprint=$null;$result.metadataStatus='unavailable'}
+    return [pscustomobject]$result
+}
+function Get-PackageFamily {
+    param([string]$Name)
+    # Package identifiers are hints, not validated publisher identity.
+    switch -Regex ($Name){
+        '^OpenAI\.ChatGPT(?:-Desktop)?$' {return 'ChatGPT'}
+        '^Anthropic(?:PBC)?\.Claude(?:-Desktop)?$' {return 'Claude'}
+        '^Microsoft\.Copilot$' {return 'Microsoft Copilot'}
+        '^OpenAI\.Codex$' {return 'Codex'}
+        default {return $null}
+    }
+}
+function Get-DestinationHint {
+    param([string]$Name)
+    $n=$Name.TrimEnd('.').ToLowerInvariant()
+    $map=[ordered]@{'openai.com'='OpenAI';'chatgpt.com'='OpenAI';'anthropic.com'='Anthropic';'claude.ai'='Anthropic';'cursor.com'='Cursor';'windsurf.com'='Windsurf';'perplexity.ai'='Perplexity';'ollama.com'='Ollama';'lmstudio.ai'='LM Studio';'copilot.microsoft.com'='Microsoft Copilot';'generativelanguage.googleapis.com'='Google'}
+    foreach($domain in $map.Keys){
+        if($n -eq $domain -or $n.EndsWith('.'+$domain,[StringComparison]::Ordinal)){return $map[$domain]}
+    }
+    return 'unclassified'
+}
+function Get-PrivacyAssessment {
+    param([object[]]$Processes,[object[]]$Events,[object[]]$Alerts,[object[]]$Coverage)
+    $missing=@($Coverage|Where-Object{$_.source -in @('Security','Sysmon','WMI') -and $_.status -notin @('sampled-configuration-unknown','sampled-no-attributed-events')})
+    foreach($group in @($Processes|Group-Object app|Sort-Object Name)){
+        $app=$group.Name
+        $e=@($Events|Where-Object{$_.app -eq $app})
+        $a=@($Alerts|Where-Object{$_.app -eq $app})
+        $reads=@($e|Where-Object{$_.signal -in @('audited-file-read-or-list','audited-registry-query')})
+        $diagnostics=@($e|Where-Object{$_.signal -eq 'wmi-error-diagnostic'})
+        $unsigned=@($e|Where-Object{$_.signal -eq 'module-load-observed' -and $_.category -eq 'reported-unsigned'})
+        $status='insufficient-telemetry';$reason='No attributed evidence in the available sample; safety is unknown.';$action='Review source coverage and use authorized test telemetry.'
+        if($a.Count){$status='review-correlation';$reason='Audited access preceded an initiated connection for the same observed process.';$action='Review the activity with the application owner; disclosure is not confirmed.'}
+        elseif($reads.Count){$status='review-observed-access';$reason='Audited protected-location access or categorized registry query observed.';$action='Determine whether the activity matches an authorized task.'}
+        elseif($unsigned.Count){$status='review-module-hint';$reason='A module was reported unsigned by existing telemetry.';$action='Verify the module using authorized security tooling.'}
+        elseif($diagnostics.Count){$status='diagnostic-only';$reason='A WMI error diagnostic was associated by PID and time only.';$action='Do not treat this as a successful query; seek corroborating evidence.'}
+        elseif($e.Count){$status='observations-only';$reason='Attributed events were observed; no review rule matched.';$action='Review scope and coverage; no safety verdict.'}
+        [pscustomobject]@{app=$app;status=$status;reason=$reason;action=$action;eventCount=$e.Count;correlationCount=$a.Count;coverageGaps=$missing.Count;confidence='bounded-observation';disclosure='not-established'}
+    }
+}
+function Compare-ObservedSnapshots {
+    param($Previous,$Current)
+    if($null -eq $Previous){return}
+    # Only positive changes, never interpret missing data as proof of termination.
+    foreach($group in @($Current.applications)){
+        $old=@($Previous.applications|Where-Object{$_.app -eq $group.app})
+        if(-not $old.Count){[pscustomobject]@{app=$group.app;signal='newly-observed-family';detail='Not seen in preceding sample; not proof of installation.'}}
+        $prior=@($Previous.processes|Where-Object{$_.app -eq $group.app -and $_.fingerprint}|ForEach-Object{$_.fingerprint}|Sort-Object -Unique)
+        $now=@($Current.processes|Where-Object{$_.app -eq $group.app -and $_.fingerprint}|ForEach-Object{$_.fingerprint}|Sort-Object -Unique)
+        if($prior.Count -and @($now|Where-Object{$_ -notin $prior}).Count){
+            [pscustomobject]@{app=$group.app;signal='newly-observed-binary-hash';detail='Compare with authorized update records; not proof of tampering.'}
+        }
+    }
+    foreach($group in @($Current.events|Where-Object{$_.attribution -eq 'pid-image-start'}|Group-Object app,signal,category)){
+        $e=$group.Group[0]
+        if(-not @($Previous.events|Where-Object{$_.app -eq $e.app -and $_.signal -eq $e.signal -and $_.category -eq $e.category -and $_.attribution -eq 'pid-image-start'}).Count){
+            [pscustomobject]@{app=$e.app;signal='newly-observed-event-category';detail=($e.signal+' / '+$e.category+'; sample coverage may have changed.')}
+        }
+    }
+}
+Export-ModuleMember -Function Get-ProcessGroups,Resolve-ParentHint,Get-LocalBinaryMetadata,Get-PackageFamily,Get-DestinationHint,Get-PrivacyAssessment,Compare-ObservedSnapshots

@@ -1,3 +1,4 @@
+Import-Module (Join-Path $PSScriptRoot 'Intelligence.psm1') -Force
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:Catalog = @{
@@ -105,7 +106,10 @@ function Convert-PrivacyEvent {
         if($category){$signal='wmi-error-diagnostic';$attribution='pid-time-only'}
     }
     if ($signal) {
-        return [pscustomobject]@{app=$proc.app;processId=$number;instance=$proc.instance;time=$Time.ToUniversalTime().ToString('o');source=$Source;eventId=$EventId;signal=$signal;category=$category;attribution=$attribution}
+        $destinationHint='not-applicable'
+        if($Source -eq 'Sysmon' -and $EventId -eq 22){$destinationHint=Get-DestinationHint ([string]$Data.QueryName)}
+        if($Source -eq 'Sysmon' -and $EventId -eq 3){$destinationHint=Get-DestinationHint ([string]$Data.DestinationHostname)}
+        return [pscustomobject]@{app=$proc.app;processId=$number;instance=$proc.instance;time=$Time.ToUniversalTime().ToString('o');source=$Source;eventId=$EventId;signal=$signal;category=$category;attribution=$attribution;destinationHint=$destinationHint}
     }
 }
 function Get-PrivacyAlerts {
