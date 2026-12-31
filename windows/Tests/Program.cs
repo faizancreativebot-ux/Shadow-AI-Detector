@@ -156,6 +156,18 @@ try
         Check(Baseline.Capture(clean with{Events=[read with{App="Claude",Category="custom-folder"}]}).Families[0].Events.Length==0,"Custom folder label persisted");
         Console.WriteLine("Compiled SQLite summary and reviewed baseline tests passed.");
     }finally{if(Directory.Exists(fixture))Directory.Delete(fixture,true);}
+    var t=DateTimeOffset.UtcNow;
+    var completedRead=new Observation("Claude",me.ProcessId,me.Instance,t.AddSeconds(1),"ETW","file-read-completed-observed","documents",ObservedBytes:8192);
+    var bucket=new TransferBucket("Claude",me.ProcessId,me.Instance,"tcp4","non-private-address","synthetic-token",443,t.AddSeconds(2),t.AddSeconds(3),8192,0);
+    var tr=new TraceReport(1,t,t.AddSeconds(10),[completedRead],[],[new SourceHealth("advanced-etw","bounded-window-complete",1)],Buckets:[bucket]);
+    var verdict=Exposure.Evaluate(tr,ExposurePolicy.Default);
+    Check(verdict.Investigations.Single().State=="suspected-exposure"&&verdict.Investigations.Single().Disclosure=="not-established","Exposure classification");
+    Check(Exposure.Evaluate(tr with{Buckets=[bucket with{Instance="reused"}]},ExposurePolicy.Default).Investigations.All(x=>x.State!="suspected-exposure"),"Cross-process false exposure");
+    Check(Exposure.Evaluate(tr with{Buckets=[bucket with{FirstSeen=t,LastSeen=t.AddSeconds(3)}]},ExposurePolicy.Default).Investigations.All(x=>x.State!="suspected-exposure"),"Pre-access traffic false exposure");
+    Check(Exposure.Evaluate(tr with{Buckets=[bucket with{AddressCategory="loopback"}]},ExposurePolicy.Default).Investigations.All(x=>x.State!="suspected-exposure"),"Loopback false exposure");
+    Check(Exposure.Evaluate(tr with{Events=[completedRead with{Signal="file-read-request-observed"}]},ExposurePolicy.Default).Investigations.All(x=>x.State!="suspected-exposure"),"Request misclassified as completed");
+    Check(Exposure.Evaluate(tr with{Coverage=[new SourceHealth("advanced-etw","partial",1)]},ExposurePolicy.Default).Investigations.Single().Confidence=="limited","Coverage loss ignored");
+    Console.WriteLine("Evidence-based exposure rules: temporal, identity, loopback, request-only and missing-coverage negative controls passed.");
     Console.WriteLine("Compiled collector: actual current-user process, loopback TCP, IPv6 parsing, redaction, cancellation, and correlation passed.");
 }
 finally{listener.Stop();}

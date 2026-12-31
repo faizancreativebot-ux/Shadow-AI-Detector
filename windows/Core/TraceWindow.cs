@@ -7,7 +7,8 @@ using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Session;
 namespace ShadowAI.Core;
 public sealed record TraceTraffic(string App,int ProcessId,string Instance,string Protocol,string AddressCategory,string DestinationToken,int RemotePort,long ObservedSendBytes,long ObservedReceiveBytes,int SendEvents,int ReceiveEvents,DateTimeOffset FirstSeen,DateTimeOffset LastSeen,string FlowToken,bool StartObserved=false,bool EndObserved=false);
-public sealed record TraceReport(int SchemaVersion,DateTimeOffset Started,DateTimeOffset Ended,Observation[] Events,TraceTraffic[] Traffic,SourceHealth[] Coverage,string Accounting="ETW reported event sizes; not application payload bytes, delivery confirmation or complete flow totals");
+public sealed record TransferBucket(string App,int ProcessId,string Instance,string Protocol,string AddressCategory,string DestinationToken,int RemotePort,DateTimeOffset FirstSeen,DateTimeOffset LastSeen,long SendBytes,long ReceiveBytes);
+public sealed record TraceReport(int SchemaVersion,DateTimeOffset Started,DateTimeOffset Ended,Observation[] Events,TraceTraffic[] Traffic,SourceHealth[] Coverage,string Accounting="ETW reported event sizes; not application payload bytes, delivery confirmation or complete flow totals",TransferBucket[]? Buckets=null);
 public static class TraceWindow
 {
     public static bool IsAuthorizedContext()
@@ -30,6 +31,7 @@ public static class TraceWindow
         var key=RandomNumberGenerator.GetBytes(32);
         var evidence=new List<Observation>();
         var flows=new Dictionary<string,TraceTraffic>(StringComparer.Ordinal);
+        var buckets=new Dictionary<string,TransferBucket>(StringComparer.Ordinal);
         var pendingIo=new Dictionary<ulong,(AppProcess App,DateTimeOffset Time,string Category,int Requested,bool Read)>();
         var folders=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         int dropped=0,unresolved=0,errors=0,completedIo=0;
@@ -77,6 +79,14 @@ public static class TraceWindow
             if(!flows.TryGetValue(flowKey,out var flow)){
                 if(flows.Count>=4000){dropped++;return;}
                 flow=new(app.App,pid,app.Instance,protocol,Collector.Category(remote),token,remotePort,0,0,0,0,time,time,flowKey);
+            }
+            if(kind is "send" or "receive"){
+                string bucketKey=flowKey+"|"+time.ToUnixTimeSeconds();
+                if(!buckets.TryGetValue(bucketKey,out var bucket)){
+                    if(buckets.Count>=20000){dropped++;return;}
+                    bucket=new(app.App,pid,app.Instance,protocol,flow.AddressCategory,token,remotePort,time,time,0,0);
+                }
+                buckets[bucketKey]=bucket with{FirstSeen=time<bucket.FirstSeen?time:bucket.FirstSeen,LastSeen=time>bucket.LastSeen?time:bucket.LastSeen,SendBytes=checked(bucket.SendBytes+(kind=="send"?size:0)),ReceiveBytes=checked(bucket.ReceiveBytes+(kind=="receive"?size:0))};
             }
             // A tuple may be reused. Mark observed boundaries without claiming
             // immutable socket identity or continuous duration.
@@ -148,6 +158,6 @@ public static class TraceWindow
             new SourceHealth("etw-traffic-event-size-accounting","observed-only",flows.Count),
             new SourceHealth("etw-file-completion-correlation","observed-only",completedIo,pendingIo.Count),
             new SourceHealth("etw-seed-processes",snapshot.Coverage.First(x=>x.Source=="processes").Status,snapshot.Processes.Length)
-        ]);
+        ],Buckets:buckets.Values.ToArray());
     }
 }
