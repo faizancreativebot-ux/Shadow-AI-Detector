@@ -1,0 +1,8 @@
+{
+  "name": "synthetic-inventory-example",
+  "private": true,
+  "dependencies": {
+    "openai": "example-only",
+    "@modelcontextprotocol/sdk": "example-only"
+  }
+}

@@ -1,0 +1,32 @@
+name: Shadow AI Detector
+description: Compare AI integration evidence against a trusted approval inventory without executing candidate code
+inputs:
+  base-directory:
+    description: Path to a separately checked out trusted base tree
+    required: true
+  candidate-directory:
+    description: Path to a separate candidate tree
+    required: true
+  approved-file:
+    description: Path to the trusted approval inventory, never the candidate copy
+    required: true
+  fail-on-added:
+    description: Reject all newly added evidence even when approved
+    required: false
+    default: 'false'
+outputs:
+  report-path:
+    description: Local runner path to the JSON report (not uploaded)
+    value: ${{ steps.review.outputs.report-path }}
+runs:
+  using: composite
+  steps:
+    - id: review
+      shell: bash
+      env:
+        SHADOW_AI_BASE: ${{ inputs.base-directory }}
+        SHADOW_AI_CANDIDATE: ${{ inputs.candidate-directory }}
+        SHADOW_AI_APPROVED: ${{ inputs.approved-file }}
+        SHADOW_AI_FAIL_ON_ADDED: ${{ inputs.fail-on-added }}
+        SHADOW_AI_ACTION_PATH: ${{ github.action_path }}
+      run: bash "$SHADOW_AI_ACTION_PATH/scripts/ci-gate.sh"

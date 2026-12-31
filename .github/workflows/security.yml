@@ -1,0 +1,70 @@
+name: Source security
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          queries: security-extended
+      - id: analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          upload: never
+          output: codeql-results
+      - name: Summarize analysis results
+        run: node scripts/summarize-codeql.js codeql-results
+      - if: always() && steps.analysis.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: codeql-source-analysis
+          path: codeql-results/*.sarif
+          if-no-files-found: error
+          retention-days: 14
+  codeql-csharp:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify hosted .NET 10 SDK
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          if (-not (dotnet --list-sdks | Select-String '^10\.')) { throw '.NET 10 SDK missing' }
+          dotnet new globaljson --sdk-version ((dotnet --list-sdks | Where-Object { $_ -match '^10\.' } | Select-Object -Last 1) -split ' ')[0] --roll-forward latestPatch
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: csharp
+          build-mode: manual
+          queries: security-extended
+      - name: Build compiled desktop and tests
+        run: |
+          dotnet build windows/Desktop/Desktop.csproj -c Release
+          dotnet build windows/Tests/Tests.csproj -c Release
+      - id: analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          upload: never
+          output: codeql-csharp-results
+      - name: Summarize C sharp analysis results
+        run: node scripts/summarize-codeql.js codeql-csharp-results
+      - if: always() && steps.analysis.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: codeql-compiled-analysis
+          path: codeql-csharp-results/*.sarif
+          if-no-files-found: error
+          retention-days: 14

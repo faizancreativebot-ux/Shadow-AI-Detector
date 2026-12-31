@@ -1,0 +1,58 @@
+name: Compiled Windows foundation
+on:
+  push:
+    branches: ['feature/**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  compiled:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify hosted .NET 10 SDK
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          if (-not (dotnet --list-sdks | Select-String '^10\.')) { throw '.NET 10 SDK missing' }
+          dotnet new globaljson --sdk-version ((dotnet --list-sdks | Where-Object { $_ -match '^10\.' } | Select-Object -Last 1) -split ' ')[0] --roll-forward latestPatch
+      - name: Build and run actual compiled collector tests
+        run: dotnet run --project windows/Tests/Tests.csproj -c Release
+      - name: Actual compiled audit fixture
+        shell: pwsh
+        run: ./scripts/compiled-audit-fixture.ps1
+      - name: Authorized ETW controlled fixture
+        shell: pwsh
+        run: |
+          dotnet run --project windows/Tests/Tests.csproj -c Release --no-build -- --etw-fixture
+          if($LASTEXITCODE -ne 0){throw 'ETW fixture failed'}
+      - name: Publish standalone desktop
+        run: dotnet publish windows/Desktop/Desktop.csproj -c Release -r win-x64 --self-contained true -o compiled-preview
+      - name: Bundle and verify preserved static scanner
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path compiled-preview/scanner/src -Force | Out-Null
+          Copy-Item src/*.js compiled-preview/scanner/src/
+          Copy-Item package.json compiled-preview/scanner/
+          $node=(Get-Command node.exe -ErrorAction Stop).Source
+          dotnet run --project windows/Tests/Tests.csproj -c Release --no-build -- --scanner-fixture $node (Resolve-Path compiled-preview/scanner/src/cli.js).Path
+          if($LASTEXITCODE -ne 0){throw 'Bundled scanner fixture failed'}
+      - name: Actual WPF startup smoke and checksum
+        shell: pwsh
+        run: |
+          $p=Start-Process -FilePath ./compiled-preview/ShadowAI.Desktop.exe -ArgumentList '--smoke' -PassThru
+          if(-not $p.WaitForExit(30000)){ $p.Kill(); throw 'Desktop startup timeout' }
+          if($p.ExitCode -ne 0){throw "Desktop startup failed: $($p.ExitCode)"}
+          Compress-Archive -Path compiled-preview/* -DestinationPath ShadowAI-compiled-foundation.zip
+          (Get-FileHash ShadowAI-compiled-foundation.zip -Algorithm SHA256).Hash.ToLowerInvariant() + '  ShadowAI-compiled-foundation.zip' | Set-Content SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shadow-ai-compiled-foundation
+          path: |
+            ShadowAI-compiled-foundation.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

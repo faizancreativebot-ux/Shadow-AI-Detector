@@ -1,0 +1,165 @@
+name: CI
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build native Windows support
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/build-native.ps1
+      - run: npm test
+      - run: npm run smoke:package
+      - run: node src/cli.js scan examples --json
+      - name: Windows endpoint evidence tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./test/endpoint.test.ps1
+      - name: Actual system SQLite history
+        if: runner.os == 'Windows' && matrix.node == 24
+        shell: pwsh
+        run: ./test/history-native.test.ps1
+      - name: Reviewed baseline validation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./test/baseline.test.ps1
+      - name: Application intelligence and privacy decisions
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./test/intelligence.test.ps1
+      - name: Actual Windows endpoint inventory
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/endpoint-smoke.ps1
+      - name: Native Windows desktop smoke
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -File ./src/desktop/Desktop.ps1 -SmokeTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test composite action runner
+        if: runner.os == 'Linux'
+        run: node scripts/action-smoke.js
+      - name: Prepare actual composite action fixtures
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: node scripts/action-fixture.js
+      - name: Exercise composite action
+        if: runner.os == 'Linux' && matrix.node == 24
+        id: actual-action
+        uses: ./
+        with:
+          base-directory: ${{ runner.temp }}/shadow-ai-live/base
+          candidate-directory: ${{ runner.temp }}/shadow-ai-live/candidate
+          approved-file: ${{ runner.temp }}/shadow-ai-live/approved.json
+      - name: Verify actual composite action output
+        if: runner.os == 'Linux' && matrix.node == 24
+        env:
+          REPORT: ${{ steps.actual-action.outputs.report-path }}
+        run: node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.env.REPORT,"utf8"));require("node:assert/strict").equal(r.status,"matched");require("node:assert/strict").equal(r.changes.counts.added,0);console.log("Actual GitHub composite action passed")'
+      - name: Verify offline report in actual Chrome
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: node scripts/browser-smoke.js
+      - name: Measure synthetic resource usage and actual byte cap
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: node scripts/benchmark.js
+      - name: Checkout pinned corpus mcp-gateway
+        if: runner.os == 'Linux' && matrix.node == 24
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: faizancreativebot-ux/mcp-gateway
+          ref: 7478a361e5b5241e52c4b29084401285feafd124
+          path: validation-inputs/mcp-gateway
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Checkout pinned corpus quickstart-node
+        if: runner.os == 'Linux' && matrix.node == 24
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: openai/openai-quickstart-node
+          ref: 7bcc5204b2ed15930746eb1cffee58d9de6c03f9
+          path: validation-inputs/quickstart-node
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Checkout pinned corpus quickstart-python
+        if: runner.os == 'Linux' && matrix.node == 24
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: openai/openai-quickstart-python
+          ref: 2180c788f6ac6abed41167d95b1daefa5dcee501
+          path: validation-inputs/quickstart-python
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Validate selected labels on real repositories
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: node scripts/validate-corpus.js
+  audited-fixture:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build native Windows support
+        shell: powershell
+        run: ./scripts/build-native.ps1
+      - name: Controlled synthetic audited access and loopback test
+        shell: pwsh
+        run: ./scripts/audited-fixture.ps1
+  package:
+    needs: [test, audited-fixture]
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run smoke:package
+      - name: Build native Windows support
+        shell: powershell
+        run: ./scripts/build-native.ps1
+      - run: npm run preview:package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: shadow-ai-detector-preview
+          path: preview-artifacts/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Prepare double-click desktop package
+        shell: bash
+        run: |
+          mkdir desktop-preview
+          tar -xzf preview-artifacts/shadow-ai-detector-0.9.0.tgz -C desktop-preview --strip-components=1
+          test -f desktop-preview/Start-ShadowAI.cmd
+          test -f desktop-preview/src/desktop/Desktop.ps1
+          test -f desktop-preview/src/endpoint/native/ShadowAI.NativeSupport.dll
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: shadow-ai-windows-desktop-preview
+          path: desktop-preview/
+          if-no-files-found: error
+          retention-days: 14
