@@ -101,8 +101,18 @@ jobs:
       - name: Validate selected labels on real repositories
         if: runner.os == 'Linux' && matrix.node == 24
         run: node scripts/validate-corpus.js
+  audited-fixture:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Controlled synthetic audited access and loopback test
+        shell: pwsh
+        run: ./scripts/audited-fixture.ps1
   package:
-    needs: test
+    needs: [test, audited-fixture]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

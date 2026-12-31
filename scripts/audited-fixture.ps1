@@ -1,0 +1,61 @@
+# Dedicated disposable GitHub-hosted Windows runner only. Never distributed
+# with the product. Uses one synthetic file and loopback sockets.
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows'){throw 'Requires disposable hosted Windows CI'}
+$root=Join-Path $env:RUNNER_TEMP ('shadow-fixture-'+[guid]::NewGuid().ToString('N'))
+[void](New-Item -ItemType Directory -Path $root)
+$backup=Join-Path $root 'audit-policy.csv'
+$folder=Join-Path $root 'protected'
+[void](New-Item -ItemType Directory -Path $folder)
+$file=Join-Path $folder 'synthetic.txt'
+[IO.File]::WriteAllText($file,'synthetic fixture only')
+$policy=Join-Path $env:SystemRoot 'System32\auditpol.exe'
+$backedUp=$false;$listener=$null;$client=$null;$server=$null
+try{
+    & $policy /backup "/file:$backup" | Out-Null
+    if($LASTEXITCODE -ne 0){throw 'Audit policy backup failed'}
+    $backedUp=$true
+    # Enable successful file access auditing only in this disposable test job.
+    & $policy /set '/subcategory:File System' /success:enable | Out-Null
+    if($LASTEXITCODE -ne 0){throw 'Fixture audit policy setup failed'}
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl=Get-Acl -LiteralPath $file -Audit
+    $rule=[Security.AccessControl.FileSystemAuditRule]::new($sid,[Security.AccessControl.FileSystemRights]::ReadData,[Security.AccessControl.AuditFlags]::Success)
+    $acl.AddAuditRule($rule)
+    Set-Acl -LiteralPath $file -AclObject $acl
+    if([IO.File]::ReadAllText($file) -ne 'synthetic fixture only'){throw 'Fixture read failed'}
+    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $listener.Start()
+    $port=([Net.IPEndPoint]$listener.LocalEndpoint).Port
+    $client=[Net.Sockets.TcpClient]::new()
+    $client.Connect([Net.IPAddress]::Loopback,$port)
+    $server=$listener.AcceptTcpClient()
+    $exe=[IO.Path]::GetFileName((Get-Process -Id $PID).Path)
+    $collector=Join-Path $PSScriptRoot '../src/endpoint/Inspect.ps1'
+    $result=$null;$matches=@()
+    for($attempt=0;$attempt -lt 3;$attempt++){
+        $raw=& $collector -ProcessName $exe -IncludeEvents -IncludeNetwork -Minutes 2 -MaxEvents 2000 -ProtectedFolder $folder
+        $result=$raw|ConvertFrom-Json
+        $matches=@($result.events|Where-Object{$_.processId -eq $PID -and $_.source -eq 'Security' -and $_.signal -eq 'audited-file-read-or-list' -and $_.category -eq 'custom-folder-1'})
+        if($matches.Count){break}
+        Start-Sleep -Seconds 2
+    }
+    if(-not $matches.Count){
+        $state=@($result.coverage|Where-Object{$_.source -eq 'Security'})[0]
+        throw ('Actual audited read not detected. Source status: '+$state.status+'; examined: '+$state.recordsExamined)
+    }
+    if(-not @($result.connections|Where-Object{$_.processId -eq $PID -and $_.category -eq 'loopback' -and $_.remotePort -eq $port}).Count){throw 'Actual loopback socket not detected'}
+    if(-not @($result.assessment|Where-Object{$_.app -eq 'User selected application' -and $_.status -in @('review-observed-access','review-correlation')}).Count){throw 'Observed access did not reach decision engine'}
+    if($raw.Contains('synthetic.txt') -or $raw.Contains('synthetic fixture only') -or $raw.Contains('127.0.0.1')){throw 'Raw fixture metadata leaked'}
+    Write-Output 'Actual Windows 4663 audited synthetic read, loopback TCP observation, review state and metadata minimization passed.'
+}finally{
+    if($server){$server.Dispose()}
+    if($client){$client.Dispose()}
+    if($listener){$listener.Stop()}
+    if($backedUp){
+        & $policy /restore "/file:$backup" | Out-Null
+        if($LASTEXITCODE -ne 0){throw 'Disposable runner audit restoration failed'}
+    }
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+}
