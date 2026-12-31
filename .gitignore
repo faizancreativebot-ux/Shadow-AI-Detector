@@ -3,3 +3,7 @@ coverage/
 *.tgz
 .shadow-ai.local.json
 src/endpoint/native/*.dll
+
+windows/**/bin/
+windows/**/obj/
+compiled-preview/

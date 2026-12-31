@@ -31,7 +31,7 @@ jobs:
           if($p.ExitCode -ne 0){throw "Desktop startup failed: $($p.ExitCode)"}
           Compress-Archive -Path compiled-preview/* -DestinationPath ShadowAI-compiled-foundation.zip
           (Get-FileHash ShadowAI-compiled-foundation.zip -Algorithm SHA256).Hash.ToLowerInvariant() + '  ShadowAI-compiled-foundation.zip' | Set-Content SHA256SUMS.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0af93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: shadow-ai-compiled-foundation
           path: |
