@@ -26,7 +26,8 @@ test('HTML report escapes untrusted paths and binds static script to CSP',t=>{
   const html=htmlReport(r,version);
   assert.ok(html.includes('&lt;/script&gt;&lt;img'));
   assert.ok(!html.includes('<img src=x'));
-  assert.equal((html.match(/<script>/g)??[]).length,1);
+  assert.equal(html.split('<script>').length,2);
+  assert.ok(html.includes('<script>'+filterScript+'</script>'));
   const hash=createHash('sha256').update(filterScript).digest('base64');
   assert.ok(html.includes('sha256-'+hash));
   assert.ok(html.includes('Observations only'));

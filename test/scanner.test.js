@@ -218,3 +218,26 @@ test('unsafe relative evidence paths cannot be approved or snapshotted',t=>{
   const {root,put}=fixture(t);put('unsafe\nfile.js',"import x from 'openai';");
   const r=scan(root);assert.equal(r.coverage.complete,false);assert.equal(r.findings.length,0);assert.throws(()=>candidate(r));
 });
+
+test('URL evidence uses actual parsed HTTPS host and does not report embedded redirect URLs',t=>{
+  const {root,put}=fixture(t);
+  put('app.js',[
+    "const a='https://api.openai.com.evil.test';",
+    "const b='https://api.openai.com@evil.test';",
+    "const c='https://api.openai.com:password@evil.test';",
+    "const d='https://evil.test/?url=https://api.openai.com';",
+    "const e='https://api.openai.com:8443/v1';",
+    "const f='https://api.anthropic.com/v1';",
+    "const g='https://api.openai.com:443/v1?key=PRIVATE';"
+  ].join('\n'));
+  const r=scan(root);assert.deepEqual(ids(r),['endpoint:api.anthropic.com','endpoint:api.openai.com']);
+  assert.equal(r.findings.find(f=>f.id==='endpoint:api.openai.com').line,7);
+  assert.ok(!JSON.stringify(r).includes('PRIVATE'));
+});
+test('requirements filename classification handles long separators and valid suffixes',t=>{
+  const {root,put}=fixture(t);
+  put('requirements-dev-extra.in','openai>=1\n');
+  put('requirements'+ '-'.repeat(180)+'.txt','anthropic>=1\n');
+  put('requirements'+ '-'.repeat(180)+'.ignored','groq>=1\n');
+  assert.deepEqual(ids(scan(root)),['python:anthropic','python:openai']);
+});

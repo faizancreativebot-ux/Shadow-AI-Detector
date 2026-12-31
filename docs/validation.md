@@ -25,6 +25,12 @@ CI checks three exact public Git commits without installing or executing their d
 
 npm run benchmark creates 3,001 eligible files with 601 expected evidence rows, including a 3 MiB lockfile. It records three scanner durations, median, file count, actual bytes, and process lifetime peak RSS. A separate 65 MiB binary input scenario checks that the actual read budget stops at 64 MiB even when decoding fails. Numbers are runner-specific and do not establish production performance. No artificial wall-clock performance threshold is imposed. CI results are the source of truth.
 
+## CodeQL first-pass findings and remediation
+
+The initial security-extended analysis returned 17 results: 12 hostname regex findings (two rules covering six sites), one requirements filename regex resource-risk result, two file-check/open race results, one test script tag-count regex result, and one browser fixture file-to-HTTP result. The exact first-pass report must be retained by CI when available. Replace hostname regex matching with URL parsing and exact hostname lookup, use a non-nested filename matcher, check opened descriptors against current file identity before reading, and replace browser TCP debugger discovery with a private CDP pipe. The tag-count alert was in a test assertion, not the report sanitizer; retain a stronger assertion and actual Chrome hostile-evidence check.
+
+Descriptor checks improve leaf-path safety but do not guarantee race-free ancestor traversal on all operating systems. Continue requiring a static checkout. The browser uses an isolated synthetic CI runner, not a production browser session. Subsequent analysis must be verified rather than assuming the remediation clears all alerts.
+
 ## Browser CI reliability
 
 One branch-push run timed out during Chrome startup while the matching pull request run passed the actual browser assertions. Increase the bounded startup window and preserve stage-specific diagnostics; do not skip or retry failed browser assertions.

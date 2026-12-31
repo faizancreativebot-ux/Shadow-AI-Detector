@@ -11,12 +11,10 @@ const key=f=>JSON.stringify([f.id,f.path,f.signal]);
 const order=(a,b)=>sort(key(a),key(b));
 // Explicitly selected local data files; bound the actual bytes read, not just stat.
 export function readJsonFile(path,max=snapshotBytes) {
-  const before=lstatSync(path);
-  if(!before.isFile()||before.isSymbolicLink()||before.size>max)throw Error('Invalid data file');
   const fd=openSync(path,constants.O_RDONLY|(process.platform==='win32'?0:(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0)));
   try {
-    const st=fstatSync(fd);
-    if(!st.isFile()||st.dev!==before.dev||st.ino!==before.ino||st.size>max)throw Error('Invalid data file');
+    const st=fstatSync(fd),current=lstatSync(path);
+    if(!st.isFile()||!current.isFile()||current.isSymbolicLink()||st.dev!==current.dev||st.ino!==current.ino||st.size>max)throw Error('Invalid data file');
     const buf=Buffer.alloc(Math.min(st.size+1,max+1));let n=0;
     while(n<buf.length) {const count=readSync(fd,buf,n,buf.length-n,null);if(!count)break;n+=count;}
     if(n!==st.size||fstatSync(fd).size!==st.size)throw Error('Data file changed');

@@ -54,14 +54,23 @@ export function npmImport(name) {
   const key=parts[0].startsWith('@')?parts.slice(0,2).join('/'):parts[0];
   return npm.get(key);
 }
-export const endpoints = [
+const endpointHosts = new Map([
   ['openai','api.openai.com'],['anthropic','api.anthropic.com'],
   ['google-genai','generativelanguage.googleapis.com'],
   ['mistral','api.mistral.ai'],['cohere','api.cohere.com'],
   ['groq','api.groq.com'],['huggingface','router.huggingface.co'],
   ['openrouter','openrouter.ai'],['deepseek','api.deepseek.com']
-].map(([family,host])=>({id:'endpoint:'+host,kind:'provider-endpoint',family,
-  pattern:new RegExp('https://'+host.replaceAll('.','\\.')+'(?=[/?#"\\x27\\s]|$)','i')}));
+].map(([family,host])=>[host,{id:'endpoint:'+host,kind:'provider-endpoint',family}]));
+// This is literal evidence detection, never a network request or URL authorization.
+// Parse complete candidate URLs and compare their actual hostname exactly.
+export function* endpointEvidence(line) {
+  for(const match of line.matchAll(/\bhttps:\/\/[^\s"'<>`]+/gi)) {
+    let url;try{url=new URL(match[0]);}catch{continue;}
+    if(url.protocol!=='https:'||url.username||url.password||url.port)continue;
+    const asset=endpointHosts.get(url.hostname);
+    if(asset)yield asset;
+  }
+}
 export const models = [
   ['openai','gpt-4o-mini'],['openai','gpt-4o'],['openai','gpt-5'],['openai','gpt-6.3-astra'],['openai','gpt-4.1'],['openai','gpt-4.1-mini'],
   ['anthropic','claude-sonnet-4-6'],['anthropic','claude-sonnet-4-5'],['anthropic','claude-opus-4-6'],

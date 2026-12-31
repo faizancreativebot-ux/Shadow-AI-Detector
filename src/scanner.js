@@ -2,7 +2,7 @@ import { constants, lstatSync, realpathSync, opendirSync, openSync, fstatSync, r
 import { resolve, relative, sep, extname, basename, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseJsonc, record, npmSpecifier, lockPackageName, maskJsComments } from './formats.js';
-import { npm, python, normalizePython, pythonImport, npmImport, endpoints, models } from './catalog.js';
+import { npm, python, normalizePython, pythonImport, npmImport, endpointEvidence, models } from './catalog.js';
 
 export const limits = Object.freeze({maxEntries:25000,maxDepth:40,maxFileBytes:1024*1024,maxLockBytes:8*1024*1024,maxLockEntries:25000,maxTotalBytes:64*1024*1024,maxFindings:20000});
 const ignored = new Set(['.git','node_modules','.venv','venv','__pycache__','.cache','.next','.turbo','dist','build','coverage','vendor','target','.tox','.pytest_cache']);
@@ -23,7 +23,10 @@ function typeOfFile(name,rel) {
   if(n==='deno.json'||n==='deno.jsonc') return 'deno';
   if(n==='opencode.json'||n==='opencode.jsonc') return 'opencode';
   if(/(^|\/)\.gemini\/settings\.json$/i.test(rel)) return 'gemini';
-  if(/^requirements(?:[-_.][a-z0-9_-]+)*\.(?:txt|in)$/.test(n)) return 'requirements';
+  if(ext==='.txt'||ext==='.in') {
+    const stem=n.slice(0,-ext.length);
+    if(stem==='requirements'||/^requirements[-_.][a-z0-9_-][a-z0-9_.-]*$/.test(stem))return 'requirements';
+  }
   if(configNames.has(n)) return 'mcp';
   if(jsExt.has(ext)) return 'js';
   if(ext==='.py') return 'py';
@@ -31,15 +34,13 @@ function typeOfFile(name,rel) {
 }
 function readBounded(path,root,max,onRead) {
   // The scanner is intended for a quiescent, trusted checkout. Never execute it.
-  const before=lstatSync(path);
-  if(!before.isFile() || before.isSymbolicLink() || !inside(root,realpathSync(path))) throw Error('unsafe-file');
-  if(before.size>max) throw Error('file-limit');
   const flags=constants.O_RDONLY | (process.platform==='win32'?0:(constants.O_NOFOLLOW??0)) |
     (process.platform==='win32'?0:(constants.O_NONBLOCK??0));
   const fd=openSync(path,flags);
   try {
     const info=fstatSync(fd);
-    if(!info.isFile() || info.dev!==before.dev || info.ino!==before.ino) throw Error('file-changed');
+    const current=lstatSync(path);
+    if(!info.isFile()||!current.isFile()||current.isSymbolicLink()||info.dev!==current.dev||info.ino!==current.ino||!inside(root,realpathSync(path)))throw Error('unsafe-file');
     if(info.size>max) throw Error('file-limit');
     const buf=Buffer.alloc(info.size);
     let n=0;
@@ -187,7 +188,7 @@ function detect(type,text,emit) {
         const asset=m&&pythonImport(m[1]);if(asset)emit(asset,'source:import',number);
       }
     }
-    for(const {pattern,...asset} of endpoints)if(pattern.test(line))emit(asset,'source:endpoint',number);
+    for(const asset of endpointEvidence(line))emit(asset,'source:endpoint',number);
   }
   if(type==='js'||type==='py') {
     for(const {pattern,...asset} of models) {
