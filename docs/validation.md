@@ -11,11 +11,11 @@ This is an engineering review of the detector's own source and synthetic fixture
 | Untrusted evidence | Reject malformed dependency values and unsafe eligible relative paths. Candidate approval output must fit the same input cap. |
 | Report execution | Review HTML output escaping, static hashed CSP, and DOM text-only filtering; retain actual Chrome regression test. |
 | PR trust | Independently protected scanner/workflow/policy remain required. No candidate code is executed by the scanner. A mutable workflow is not a security boundary. |
-| Limitations | No race-free traversal guarantee against a changing hostile filesystem; no full language parser, full catalog, TOML/YAML, dependency version/config drift, enterprise runtime monitoring, or independent security assessment. |
+| Limitations | No race-free traversal guarantee against a changing hostile filesystem; no full language parser, full catalog, general TOML/YAML parsing, dependency version/config drift, enterprise runtime monitoring, or independent security assessment. |
 
 ## Pinned public repository acceptance
 
-CI checks three exact public Git commits without installing or executing their dependencies or code. Labels are manually selected from inspected source and manifests, recorded in scripts/validate-corpus.js. These are 10 positive and 6 negative assertions within supported formats; precision and recall apply only to those labels, not to whole repositories. The Python quickstart's pyproject.toml OpenAI declaration is an explicitly known unsupported positive outside those 16 assertions. No detection accuracy claim is made for unreviewed files.
+CI checks three exact public Git commits without installing or executing their dependencies or code. Labels are manually selected from inspected source and manifests, recorded in scripts/validate-corpus.js. The v0.5 corpus used 10 positive and 6 negative assertions. v0.6 adds the Python quickstart pyproject.toml declaration as an eleventh positive; precision and recall apply only to these labels, not to whole repositories. No detection accuracy claim is made for unreviewed files.
 
 - MCP Gateway: 7478a361e5b5241e52c4b29084401285feafd124
 - OpenAI Node quickstart: 7bcc5204b2ed15930746eb1cffee58d9de6c03f9
@@ -43,4 +43,4 @@ The CI package job runs after every test matrix job succeeds, repeats the instal
 
 ## Remaining release gates
 
-Independent security review, broader representative labeled corpus, parser support for TOML/YAML-based dependency formats, external SARIF ingestion, and maintainer release approval remain outstanding. The package remains private for publication safety. Do not label a preview production-ready solely because regression tests pass.
+Independent security review, broader representative labeled corpus, broader parser support for TOML/YAML-based dependency formats, external SARIF ingestion, and maintainer release approval remain outstanding. The package remains private for publication safety. Do not label a preview production-ready solely because regression tests pass.

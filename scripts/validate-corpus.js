@@ -18,8 +18,9 @@ const cases=[
   {name:'quickstart-python',commit:'2180c788f6ac6abed41167d95b1daefa5dcee501',positive:[
     ['src/quickstart/api.py','python:openai','source:import'],
     ['src/quickstart/api.py','model:gpt-6.3-astra','source:model'],
-    ['examples/chat-basic/app.py','python:openai','source:import']
-  ],negative:[['src/quickstart/__init__.py','python:openai'],['src/quickstart/api.py','python:anthropic']],knownGap:[['pyproject.toml','python:openai']]}
+    ['examples/chat-basic/app.py','python:openai','source:import'],
+    ['pyproject.toml','python:openai','manifest:pyproject']
+  ],negative:[['src/quickstart/__init__.py','python:openai'],['src/quickstart/api.py','python:anthropic']]}
 ];
 let tp=0,fn=0,tn=0,fp=0;
 for(const c of cases){
@@ -33,5 +34,5 @@ for(const c of cases){
   console.log('SHADOW_AI_CORPUS '+JSON.stringify({name:c.name,commit:c.commit,files:r.coverage.files,bytes:r.coverage.bytes,findings:r.findings.length,completeWithinScope:r.coverage.complete,missing,unexpected,knownUnsupportedLabels:(c.knownGap??[]).filter(x=>!exists(x))}));
   assert.equal(r.coverage.complete,true,'Incomplete scan in supported scope');
 }
-console.log('SHADOW_AI_LABEL_METRICS '+JSON.stringify({tp,fn,tn,fp,precision:tp/(tp+fp),recall:tp/(tp+fn),scope:'16 selected supported assertions; not repository-wide metrics'}));
+console.log('SHADOW_AI_LABEL_METRICS '+JSON.stringify({tp,fn,tn,fp,precision:tp/(tp+fp),recall:tp/(tp+fn),scope:'17 selected supported assertions; not repository-wide metrics'}));
 assert.equal(fn,0);assert.equal(fp,0);

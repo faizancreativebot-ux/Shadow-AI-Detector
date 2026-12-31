@@ -1,6 +1,7 @@
 import { constants, lstatSync, realpathSync, opendirSync, openSync, fstatSync, readSync, closeSync } from 'node:fs';
 import { resolve, relative, sep, extname, basename, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
+import {tomlEvidence} from './toml-evidence.js';
 import { parseJsonc, record, npmSpecifier, lockPackageName, maskJsComments } from './formats.js';
 import { npm, python, normalizePython, pythonImport, npmImport, endpointEvidence, models } from './catalog.js';
 
@@ -20,6 +21,9 @@ function typeOfFile(name,rel) {
   if(n==='package.json') return 'npm';
   if(n==='package-lock.json'||n==='npm-shrinkwrap.json') return 'npm-lock';
   if(n==='pipfile.lock') return 'pip-lock';
+  if(n==='pyproject.toml')return 'pyproject';
+  if(n==='uv.lock'||n==='poetry.lock')return 'python-lock-toml';
+  if(/(^|\/)\.codex\/config\.toml$/i.test(rel))return 'codex-toml';
   if(n==='deno.json'||n==='deno.jsonc') return 'deno';
   if(n==='opencode.json'||n==='opencode.jsonc') return 'opencode';
   if(/(^|\/)\.gemini\/settings\.json$/i.test(rel)) return 'gemini';
@@ -84,6 +88,15 @@ function denoImports(map,emit) {
   }
 }
 function detect(type,text,emit) {
+  if(['pyproject','python-lock-toml','codex-toml'].includes(type)){
+    tomlEvidence(type,text,(name,signal,line)=>{
+      const asset=python.get(normalizePython(name));if(asset)emit(asset,signal,line);
+    },(name,line)=>{
+      const digest=createHash('sha256').update(name).digest('hex');
+      emit({id:'mcp-server:'+digest,kind:'mcp-server-config',family:'mcp'},'config:codex-mcp',line);
+    });
+    return;
+  }
   if(type==='npm') {npmFields(record(JSON.parse(text)),emit);return;}
   if(type==='npm-lock') {
     const lock=record(JSON.parse(text));
@@ -243,7 +256,7 @@ export function scan(rootInput='.') {
       const remaining=limits.maxTotalBytes-coverage.bytes;
       if(remaining<=0) {stop('total-byte-limit',rel);return;}
       let data;
-      try {data=readBounded(path,root,Math.min(remaining,['npm-lock','pip-lock'].includes(type)?limits.maxLockBytes:limits.maxFileBytes),n=>{coverage.bytes+=n;});}
+      try {data=readBounded(path,root,Math.min(remaining,['npm-lock','pip-lock','python-lock-toml'].includes(type)?limits.maxLockBytes:limits.maxFileBytes),n=>{coverage.bytes+=n;});}
       catch {warn('eligible-file-not-read',rel);continue;}
       coverage.files++;
       try {

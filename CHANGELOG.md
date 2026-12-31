@@ -3,6 +3,7 @@
 ## 0.6.0 (development preview)
 
 - Add opt-in Windows process and installed application inventory, existing audit/Sysmon/WMI diagnostic sampling, TCP snapshots, executable fingerprints and conservative local correlation alerts.
+- Extend repository discovery to selected PEP 621, PEP 735, Poetry, uv and Codex TOML declarations, with bounded lexical processing and explicit parser limitations.
 - Keep sensitive values out of reports, distinguish unavailable telemetry, and add synthetic evidence and actual Windows inventory tests.
 
 ## 0.5.0 (development preview)
