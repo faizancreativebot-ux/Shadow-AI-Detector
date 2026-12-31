@@ -29,7 +29,7 @@ function Convert-EventNumber {
 }
 function Get-ObjectCategory {
     param([string]$Path,[hashtable]$Folders)
-    foreach($name in $Folders.Keys) {
+    foreach($name in @($Folders.Keys|Sort-Object @{Expression={([string]$Folders[$_]).Length};Descending=$true},@{Expression={$_};Descending=$false})) {
         $root=[string]$Folders[$name]
         if ($root -and ($Path.Equals($root,[StringComparison]::OrdinalIgnoreCase) -or
             $Path.StartsWith($root.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase))) { return $name }

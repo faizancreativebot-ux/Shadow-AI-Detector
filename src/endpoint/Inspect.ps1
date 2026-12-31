@@ -135,7 +135,7 @@ if($IncludeEvents) {
                             [xml]$xml=$record.ToXml()
                             $data=@{}
                             foreach($field in @($xml.Event.EventData.Data)){
-                                if($field -and $field.Name){$data[[string]$field.Name]=[string]$field.'#text'}
+                                if($field -is [System.Xml.XmlElement] -and $field.HasAttribute('Name')){$data[$field.GetAttribute('Name')]=$field.InnerText}
                             }
                             $signal=Convert-PrivacyEvent $channel.source $record.Id $record.TimeCreated $data $processes $folders $owner
                             if($signal){$events+=$signal;$matched++}

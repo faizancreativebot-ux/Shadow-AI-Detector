@@ -42,6 +42,27 @@ try{
         Start-Sleep -Seconds 2
     }
     if(-not $matches.Count){
+        # Diagnostics report only boolean matches against the synthetic fixture.
+        $own=@($result.processes|Where-Object{$_.processId -eq $PID})
+        $rawEvents=@(Get-WinEvent -FilterHashtable @{LogName='Security';Id=4663;StartTime=(Get-Date).AddMinutes(-2)} -MaxEvents 50 -ErrorAction SilentlyContinue)
+        foreach($rec in $rawEvents){
+            try{
+                [xml]$xml=$rec.ToXml();$fields=@{}
+                foreach($field in @($xml.Event.EventData.Data)){
+                    if($field -is [System.Xml.XmlElement] -and $field.HasAttribute('Name')){$fields[$field.GetAttribute('Name')]=$field.InnerText}
+                }
+                $n=0;try{$n=[Convert]::ToUInt32(([string]$fields['ProcessId']).Replace('0x',''),16)}catch{}
+                Write-Output ('Fixture diagnostics: '+([pscustomobject]@{
+                    currentProcessInInventory=($own.Count -gt 0)
+                    matchesFixturePath=([string]$fields['ObjectName'] -ieq $file)
+                    matchesProcessPath=([string]$fields['ProcessName'] -ieq (Get-Process -Id $PID).Path)
+                    matchesPid=($n -eq $PID)
+                    matchesSid=([string]$fields['SubjectUserSid'] -eq $sid.Value)
+                    fileObject=([string]$fields['ObjectType'] -eq 'File')
+                    accessMask=[string]$fields['AccessMask']
+                }|ConvertTo-Json -Compress))
+            }finally{$rec.Dispose()}
+        }
         $state=@($result.coverage|Where-Object{$_.source -eq 'Security'})[0]
         throw ('Actual audited read not detected. Source status: '+$state.status+'; examined: '+$state.recordsExamined)
     }
