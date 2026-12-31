@@ -4,7 +4,10 @@
 
 - Foundation remediation: application grouping, parent hints, deduplicated binary fingerprints, optional versions and current-user AppX hints.
 - Existing telemetry diagnostics, service category hints from Sysmon, session-keyed destination/socket tokens and bounded observation history.
-- Per-family evidence-based privacy review states and preceding-snapshot change observations. No complete telemetry, publisher trust or disclosure claim.
+- Compiled native support for NT volume mapping and cache-only executable file trust checks; optional bounded current-user descendant attribution and WFP permitted connection observations.
+- Per-family evidence-based privacy review states, preceding-snapshot changes and explicitly reviewed portable baselines.
+- Opt-in SQLite aggregate summary retention, with no persistent raw events.
+- Disposable Windows CI verifies actual audited synthetic file access, child lineage, loopback observation and review state. No complete telemetry, running-process publisher trust or disclosure claim.
 
 ## 0.7.0 (development preview)
 

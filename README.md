@@ -2,7 +2,7 @@
 
 **Discover AI integrations in your codebase. Review what is allowed. Flag what changed.**
 
-A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.9.0. No paid APIs, external services, runtime dependencies or telemetry.
+A local Windows desktop preview and offline repository scanner for developers and security teams. Developer preview, v0.9.0. No paid APIs, external services, third-party npm runtime dependencies or telemetry uploads.
 
 ## Quick start
 
@@ -120,4 +120,4 @@ CI also includes a synthetic offline report check in Chrome on Ubuntu with Node 
 
 ## Roadmap
 
-See [validation scope and source review](docs/validation.md). Next: independent security assessment, broader labeled corpus, broader TOML/YAML parser evaluation, external SARIF ingestion and release readiness. Selected TOML detection is a bounded lexical reader, not a full TOML parser or general configuration validator. Full AST and broader TOML/YAML parser coverage remain future work. No dashboard or backend is required for the first release.
+See [validation scope and source review](docs/validation.md). Next: independent security assessment, broader labeled corpus, broader TOML/YAML parser evaluation, external SARIF ingestion and release readiness. Selected TOML detection is a bounded lexical reader, not a full TOML parser or general configuration validator. Full AST and broader TOML/YAML parser coverage remain future work. See [research and implementation boundaries](docs/research-roadmap.md) for the endpoint roadmap, evidence constraints and remaining release gates. The CI-built desktop package includes native support; a source-only checkout may lack that library.
