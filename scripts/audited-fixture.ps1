@@ -55,6 +55,8 @@ try{
                 Write-Output ('Fixture diagnostics: '+([pscustomobject]@{
                     currentProcessInInventory=($own.Count -gt 0)
                     matchesFixturePath=([string]$fields['ObjectName'] -ieq $file)
+                    syntheticObjectName=if(([string]$fields['ObjectName']).Contains((Split-Path -Leaf $root))){[string]$fields['ObjectName']}else{'not-fixture'}
+                    expectedSyntheticPath=$file
                     matchesProcessPath=([string]$fields['ProcessName'] -ieq (Get-Process -Id $PID).Path)
                     matchesPid=($n -eq $PID)
                     matchesSid=([string]$fields['SubjectUserSid'] -eq $sid.Value)
