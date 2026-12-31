@@ -95,6 +95,7 @@ if(args.SequenceEqual(new[]{"--etw-fixture"}))
         }
         Check(report.Events.Any(x=>x.ProcessId==Environment.ProcessId&&x.Signal=="file-read-request-observed"&&x.Category=="custom-folder"),"File request missing");
         Check(!JsonSerializer.Serialize(report).Contains("synthetic.bin")&&!JsonSerializer.Serialize(report).Contains("127.0.0.1"),"Raw metadata leaked");
+        Check(Exposure.Evaluate(report,ExposurePolicy.Default).Investigations.All(x=>x.State!="suspected-exposure"),"Actual loopback falsely classified as exposure");
         Console.WriteLine("SHADOW_AI_ETW_COMPLETION "+JsonSerializer.Serialize(report.Coverage.Single(x=>x.Source=="etw-file-completion-correlation")));
         Console.WriteLine("Actual authorized ETW fixture: file request, TCP and UDP outbound event sizes, controlled receiver ground truth and redaction passed.");
     }finally{deadline.Cancel();try{await capture;}catch{}Directory.Delete(fixture,true);}
@@ -167,6 +168,14 @@ try
     Check(Exposure.Evaluate(tr with{Buckets=[bucket with{AddressCategory="loopback"}]},ExposurePolicy.Default).Investigations.All(x=>x.State!="suspected-exposure"),"Loopback false exposure");
     Check(Exposure.Evaluate(tr with{Events=[completedRead with{Signal="file-read-request-observed"}]},ExposurePolicy.Default).Investigations.All(x=>x.State!="suspected-exposure"),"Request misclassified as completed");
     Check(Exposure.Evaluate(tr with{Coverage=[new SourceHealth("advanced-etw","partial",1)]},ExposurePolicy.Default).Investigations.Single().Confidence=="limited","Coverage loss ignored");
+    Check(Exposure.Evaluate(tr,ExposurePolicy.Default with{MinimumObservedSendBytes=8193}).Investigations.All(x=>x.State!="suspected-exposure"),"Review threshold ignored");
+    bool invalidPolicy=false;try{Exposure.Validate(ExposurePolicy.Default with{CorrelationSeconds=0});}catch(ArgumentException){invalidPolicy=true;}
+    Check(invalidPolicy,"Invalid policy accepted");
+    var multi=Enumerable.Range(0,2000).Select(i=>completedRead with{Time=t.AddMilliseconds(i)}).ToArray();
+    var watch=Stopwatch.StartNew();
+    var measured=Exposure.Evaluate(tr with{Events=multi,Buckets=Enumerable.Repeat(bucket,2000).ToArray()},ExposurePolicy.Default);
+    watch.Stop();Check(measured.Investigations.Single().State=="suspected-exposure","Bounded synthetic correlation stress");
+    Console.WriteLine("SHADOW_AI_RULE_BENCHMARK "+JsonSerializer.Serialize(new{reads=multi.Length,buckets=2000,elapsedMilliseconds=watch.Elapsed.TotalMilliseconds,scope="synthetic-rule-only"}));
     Console.WriteLine("Evidence-based exposure rules: temporal, identity, loopback, request-only and missing-coverage negative controls passed.");
     Console.WriteLine("Compiled collector: actual current-user process, loopback TCP, IPv6 parsing, redaction, cancellation, and correlation passed.");
 }

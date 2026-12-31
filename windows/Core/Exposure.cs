@@ -8,7 +8,7 @@ public sealed record InvestigationResult(Investigation[] Investigations,bool Cov
 public static class Exposure
 {
     static readonly HashSet<string> Categories=new(StringComparer.Ordinal){"documents","desktop","pictures","downloads","custom-folder"};
-    static void Validate(ExposurePolicy policy)
+    public static void Validate(ExposurePolicy policy)
     {
         if(policy.ProtectedCategories==null||policy.ProtectedCategories.Length is <1 or >5||!policy.ProtectedCategories.All(Categories.Contains)||
            policy.ReviewAddressCategories==null||policy.ReviewAddressCategories.Length is <1 or >2||policy.ReviewAddressCategories.Any(x=>x is not ("non-private-address" or "local-or-private"))||
@@ -36,10 +36,17 @@ public static class Exposure
             var completed=reads.Where(e=>e.Signal=="file-read-completed-observed"&&e.ObservedBytes>0).ToArray();
             var outgoing=(report.Buckets??[]).Where(b=>b.Instance==first.Instance&&b.ProcessId==first.ProcessId&&b.App==first.App&&b.SendBytes>0&&
                 b.FirstSeen>=report.Started&&b.LastSeen<=report.Ended&&b.LastSeen>=b.FirstSeen&&policy.ReviewAddressCategories.Contains(b.AddressCategory)).ToArray();
-            var matching=outgoing.Where(b=>completed.Any(e=>e.ProcessId==b.ProcessId&&e.App==b.App&&b.FirstSeen>=e.Time&&b.LastSeen-e.Time<=TimeSpan.FromSeconds(policy.CorrelationSeconds))).ToArray();
+            var relevant=completed.Where(e=>e.ProcessId==first.ProcessId&&e.App==first.App).ToArray();
+            var matchedReads=new HashSet<Observation>();
+            var matching=outgoing.Where(b=>{
+                int lo=0,hi=relevant.Length;
+                while(lo<hi){int mid=lo+(hi-lo)/2;if(relevant[mid].Time<=b.FirstSeen)lo=mid+1;else hi=mid;}
+                if(lo==0||b.LastSeen-relevant[lo-1].Time>TimeSpan.FromSeconds(policy.CorrelationSeconds))return false;
+                matchedReads.Add(relevant[lo-1]);return true;
+            }).ToArray();
             if(matching.Length>0&&matching.Sum(b=>b.SendBytes)>=policy.MinimumObservedSendBytes)
             {
-                var evidence=completed.Where(e=>matching.Any(b=>b.FirstSeen>=e.Time&&b.LastSeen-e.Time<=TimeSpan.FromSeconds(policy.CorrelationSeconds))).Take(100).ToArray();
+                var evidence=matchedReads.OrderBy(e=>e.Time).Take(100).ToArray();
                 result.Add(new(first.App,first.ProcessId,first.Instance,"protected-access-outbound-volume","review-high",confidence,"suspected-exposure",
                     "Positive file completion evidence preceded non-loopback outbound event-size observations in the same process instance. Content and authorization remain unverified.",
                     "Review the activity and approved destination policy; seek independent DLP or receiver evidence.",evidence.Min(x=>x.Time),matching.Max(x=>x.LastSeen),evidence,matching.Take(100).ToArray()));
