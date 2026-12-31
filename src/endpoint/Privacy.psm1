@@ -95,7 +95,7 @@ function Convert-PrivacyEvent {
             12 { $category=Get-RegistryCategory ([string]$Data.TargetObject);if($category){$signal='registry-change-observed'} }
             13 { $category=Get-RegistryCategory ([string]$Data.TargetObject);if($category){$signal='registry-change-observed'} }
             14 { $category=Get-RegistryCategory ([string]$Data.TargetObject);if($category){$signal='registry-change-observed'} }
-            22 { $signal='dns-query-observed';$category=Get-DnsCategory ([string]$Data.QueryName) }
+            22 { $signal='dns-query-observed';$category=Get-DnsCategory ([string]$Data['QueryName']) }
         }
     } elseif ($Source -eq 'WMI' -and $EventId -eq 5858) {
         # This channel is diagnostic, not a successful-query audit. PID-only
@@ -108,7 +108,7 @@ function Convert-PrivacyEvent {
     if ($signal) {
         $destinationHint='not-applicable'
         if($Source -eq 'Sysmon' -and $EventId -eq 22){$destinationHint=Get-DestinationHint ([string]$Data.QueryName)}
-        if($Source -eq 'Sysmon' -and $EventId -eq 3){$destinationHint=Get-DestinationHint ([string]$Data.DestinationHostname)}
+        if($Source -eq 'Sysmon' -and $EventId -eq 3){$destinationHint=Get-DestinationHint ([string]$Data['DestinationHostname'])}
         return [pscustomobject]@{app=$proc.app;processId=$number;instance=$proc.instance;time=$Time.ToUniversalTime().ToString('o');source=$Source;eventId=$EventId;signal=$signal;category=$category;attribution=$attribution;destinationHint=$destinationHint}
     }
 }
