@@ -6,7 +6,9 @@ function Get-ProcessGroups {
         $r=@($group.Group)
         $hashes=@($r|Where-Object{$_.fingerprint}|ForEach-Object{$_.fingerprint}|Sort-Object -Unique)
         $versions=@($r|Where-Object{$_.version}|ForEach-Object{$_.version}|Sort-Object -Unique)
-        [pscustomobject]@{app=$group.Name;processCount=$r.Count;distinctHashes=$hashes.Count;fingerprintedProcesses=@($r|Where-Object{$_.fingerprint}).Count;versions=($versions -join ', ');identity='family-name-hint';processIds=(@($r|ForEach-Object{$_.processId}) -join ', ')}
+        $publishers=@($r|Where-Object{$_.PSObject.Properties['publisher'] -and $_.publisher}|ForEach-Object{$_.publisher}|Sort-Object -Unique)
+        $trust=@($r|Where-Object{$_.PSObject.Properties['signatureStatus']}|ForEach-Object{$_.signatureStatus}|Sort-Object -Unique)
+        [pscustomobject]@{publishers=($publishers -join ', ');signatureStates=($trust -join ', ');app=$group.Name;processCount=$r.Count;distinctHashes=$hashes.Count;fingerprintedProcesses=@($r|Where-Object{$_.fingerprint}).Count;versions=($versions -join ', ');identity='family-name-hint';processIds=(@($r|ForEach-Object{$_.processId}) -join ', ')}
     }
 }
 function Resolve-ParentHint {
@@ -20,9 +22,28 @@ function Resolve-ParentHint {
     }
     return $null
 }
+function Initialize-NativeSupport {
+    if('ShadowAI.NativeSupport' -as [type]){return $true}
+    $dll=Join-Path $PSScriptRoot 'native/ShadowAI.NativeSupport.dll'
+    try{
+        if(-not (Test-Path -LiteralPath $dll -PathType Leaf)){return $false}
+        Add-Type -Path $dll -ErrorAction Stop
+        return [bool]('ShadowAI.NativeSupport' -as [type])
+    }catch{return $false}
+}
+function Get-NativePathAliases {
+    param([string]$Path,[hashtable]$Cache,[bool]$Available)
+    $Path
+    if(-not $Available -or $Path -notmatch '^[a-zA-Z]:\\'){return}
+    $drive=$Path.Substring(0,2)
+    if(-not $Cache.ContainsKey($drive)){
+        try{$Cache[$drive]=[ShadowAI.NativeSupport]::VolumePrefix($drive)}catch{$Cache[$drive]=$null}
+    }
+    if($Cache[$drive]){$Cache[$drive]+$Path.Substring(2)}
+}
 function Get-LocalBinaryMetadata {
-    param([string]$Path,[bool]$Hash)
-    $result=[ordered]@{fingerprint=$null;version=$null;metadataStatus='unavailable'}
+    param([string]$Path,[bool]$Hash,[bool]$NativeAvailable=$false)
+    $result=[ordered]@{fingerprint=$null;version=$null;signatureStatus='unavailable';publisher=$null;signatureCode=$null;metadataStatus='unavailable'}
     try{
         if($Path -notmatch '^[a-zA-Z]:\\'){return [pscustomobject]$result}
         $file=Get-Item -LiteralPath $Path -ErrorAction Stop
@@ -33,10 +54,14 @@ function Get-LocalBinaryMetadata {
         $version=[string]$file.VersionInfo.FileVersion
         if($version -match '^[0-9][0-9. ,]{0,63}$'){$result.version=$version}
         if($Hash){$result.fingerprint=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+        if($NativeAvailable){
+            $trust=[ShadowAI.NativeSupport]::VerifyFile($file.FullName)
+            $result.signatureStatus=$trust.Status;$result.publisher=$trust.Publisher;$result.signatureCode=$trust.Code
+        }
         $after=Get-Item -LiteralPath $file.FullName -ErrorAction Stop
-        if($after.Length -ne $file.Length -or $after.LastWriteTimeUtc -ne $file.LastWriteTimeUtc){return [pscustomobject]@{fingerprint=$null;version=$null;metadataStatus='changed-during-read'}}
+        if($after.Length -ne $file.Length -or $after.LastWriteTimeUtc -ne $file.LastWriteTimeUtc){return [pscustomobject]@{fingerprint=$null;version=$null;signatureStatus='unavailable';publisher=$null;signatureCode=$null;metadataStatus='changed-during-read'}}
         $result.metadataStatus='on-disk-metadata-only'
-    }catch{$result.fingerprint=$null;$result.metadataStatus='unavailable'}
+    }catch{$result.fingerprint=$null;$result.publisher=$null;$result.signatureStatus='unavailable';$result.signatureCode=$null;$result.metadataStatus='unavailable'}
     return [pscustomobject]$result
 }
 function Get-PackageFamily {
@@ -137,4 +162,4 @@ function Compare-NetworkObservations {
         }
     }
 }
-Export-ModuleMember -Function Get-ProcessGroups,Resolve-ParentHint,Get-LocalBinaryMetadata,Get-PackageFamily,Get-DestinationHint,Get-PrivacyAssessment,Compare-ObservedSnapshots,New-ObservationKey,Get-ObservationToken,Update-NetworkHistory,Compare-NetworkObservations
+Export-ModuleMember -Function Initialize-NativeSupport,Get-NativePathAliases,Get-ProcessGroups,Resolve-ParentHint,Get-LocalBinaryMetadata,Get-PackageFamily,Get-DestinationHint,Get-PrivacyAssessment,Compare-ObservedSnapshots,New-ObservationKey,Get-ObservationToken,Update-NetworkHistory,Compare-NetworkObservations

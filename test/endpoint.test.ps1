@@ -30,3 +30,12 @@ Assert ($wmi.attribution -eq 'pid-time-only') 'WMI confidence overstated'
 Assert ((Get-AiFamily 'claude.exe') -eq 'Claude') 'Catalog'
 Assert ($null -eq (Get-AiFamily 'claude-fake.exe')) 'Name substring match'
 Write-Output 'Endpoint synthetic evidence tests passed.'
+
+$nativePath='\Device\HarddiskVolume4\User\Documents'
+Assert ((Get-ObjectCategory ($nativePath+'\file.txt') @{documents=@('D:\User\Documents',$nativePath)}) -eq 'documents') 'Native volume path missed'
+Assert ($null -eq (Get-ObjectCategory '\Device\HarddiskVolume5\User\Documents\file.txt' @{documents=@('D:\User\Documents',$nativePath)})) 'Unrelated volume matched'
+$processes['42'].pathAliases=@('C:\Apps\Claude.exe','\Device\HarddiskVolume4\Apps\Claude.exe')
+$wfp=Convert-PrivacyEvent Security-WFP 5156 ($start.AddSeconds(30)) @{ProcessID='42';Application='\Device\HarddiskVolume4\Apps\Claude.exe';Direction='%%14593';DestAddress='203.0.113.2'} $processes $folders 'S-1-5-21-test'
+Assert ($wfp.signal -eq 'outbound-connection-permitted') 'WFP permitted connection missed'
+Assert (@(Get-PrivacyAlerts @($read,$wfp)).Count -eq 0) 'Permitted connection mislabeled as observed transmission'
+Write-Output 'Volume path and WFP permitted-connection tests passed.'

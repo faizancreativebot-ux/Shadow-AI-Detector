@@ -15,7 +15,8 @@
     "test": "node --test",
     "scan": "node src/cli.js scan",
     "smoke:package": "node scripts/package-smoke.js",
-    "benchmark": "node scripts/benchmark.js"
+    "benchmark": "node scripts/benchmark.js",
+    "preview:package": "node scripts/preview-package.js"
   },
   "files": [
     "src",

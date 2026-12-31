@@ -24,6 +24,8 @@ if(([Convert]::FromBase64String($ObservationKey)).Length -ne 32){throw 'Invalid 
 $started=[datetime]::UtcNow
 $owner=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $session=(Get-Process -Id $PID).SessionId
+$nativeAvailable=$false;$driveCache=@{}
+if($IncludeEvents -or $IncludeFingerprint){$nativeAvailable=Initialize-NativeSupport}
 $processes=@{};$binaryCache=@{};$inventory=@();$installed=@();$coverage=@();$events=@();$connections=@()
 $folders=@{}
 foreach($folder in @(@('documents','MyDocuments'),@('desktop','DesktopDirectory'),@('pictures','MyPictures'))) {
@@ -37,6 +39,10 @@ foreach($folder in $ProtectedFolder){
     if($folder -notmatch '^[a-zA-Z]:\\' -or $folder.Contains('..') -or $folder.Contains('*') -or $folder.Contains('?')){throw 'Supply an absolute local folder path without wildcards.'}
     $customIndex++;$folders['custom-folder-'+$customIndex]=[IO.Path]::GetFullPath($folder)
 }
+if($IncludeEvents){
+    foreach($category in @($folders.Keys)){$folders[$category]=@(Get-NativePathAliases ([string]$folders[$category]) $driveCache $nativeAvailable)}
+}
+$coverage+= [pscustomobject]@{source='native-path-mapping';status=if($nativeAvailable){'current-volume-aliases'}elseif($IncludeEvents -or $IncludeFingerprint){'unavailable'}else{'not-requested'};count=@($driveCache.Values|Where-Object{$_}).Count}
 $coverage+= [pscustomobject]@{source='protected-folders';status=if($ProtectedFolder.Count){'standard-and-user-selected-folders'}else{'standard-folders-only'};count=$folders.Count}
 try {
     $all=@(Get-CimInstance Win32_Process -Filter "SessionId = $session" -Property Name,ProcessId,ParentProcessId,CreationDate,ExecutablePath -ErrorAction Stop)
@@ -50,15 +56,15 @@ try {
             if($sid.ReturnValue -ne 0 -or $sid.Sid -ne $owner -or -not $p.ExecutablePath -or -not $p.CreationDate){$unverified++;continue}
             $time=([datetime]$p.CreationDate).ToUniversalTime()
             $instance=([string]$p.ProcessId)+':'+$time.Ticks
-            $processes[[string]$p.ProcessId]=@{app=$family;path=[string]$p.ExecutablePath;started=$time;instance=$instance}
-            $entry=[ordered]@{app=$family;executable=[string]$p.Name;processId=[uint32]$p.ProcessId;parentProcessId=[uint32]$p.ParentProcessId;parentHint=$null;started=$time.ToString('o');identity='name-hint-current-user';fingerprint=$null;version=$null;metadataStatus='not-requested'}
+            $processes[[string]$p.ProcessId]=@{app=$family;path=[string]$p.ExecutablePath;pathAliases=@(Get-NativePathAliases ([string]$p.ExecutablePath) $driveCache ($nativeAvailable -and $IncludeEvents));started=$time;instance=$instance}
+            $entry=[ordered]@{app=$family;executable=[string]$p.Name;processId=[uint32]$p.ProcessId;parentProcessId=[uint32]$p.ParentProcessId;parentHint=$null;started=$time.ToString('o');identity='name-hint-current-user';fingerprint=$null;version=$null;publisher=$null;signatureStatus='not-requested';signatureCode=$null;metadataStatus='not-requested'}
             if($IncludeFingerprint){
                 $cacheKey=[string]$p.ExecutablePath
                 if(-not $binaryCache.ContainsKey($cacheKey) -and $binaryCache.Count -lt 8){
-                    $binaryCache[$cacheKey]=Get-LocalBinaryMetadata $cacheKey $true
+                    $binaryCache[$cacheKey]=Get-LocalBinaryMetadata $cacheKey $true $nativeAvailable
                 }
                 if($binaryCache.ContainsKey($cacheKey)){
-                    $meta=$binaryCache[$cacheKey];$entry.fingerprint=$meta.fingerprint;$entry.version=$meta.version;$entry.metadataStatus=$meta.metadataStatus
+                    $meta=$binaryCache[$cacheKey];$entry.fingerprint=$meta.fingerprint;$entry.version=$meta.version;$entry.publisher=$meta.publisher;$entry.signatureStatus=$meta.signatureStatus;$entry.signatureCode=$meta.signatureCode;$entry.metadataStatus=$meta.metadataStatus
                 }else{$entry.metadataStatus='unique-binary-limit'}
             }
             $inventory+= [pscustomobject]$entry
@@ -72,6 +78,7 @@ foreach($row in $inventory){$row.parentHint=Resolve-ParentHint $row $known}
 $coverage+= [pscustomobject]@{source='process-lineage';status='recognized-process-parent-hints-only';count=@($inventory|Where-Object{$null -ne $_.parentHint}).Count}
 if($IncludeFingerprint){
     $coverage+= [pscustomobject]@{source='executable-fingerprint';status='bounded-unique-binaries';count=@($binaryCache.Values|Where-Object{$_.fingerprint}).Count}
+    $coverage+= [pscustomobject]@{source='offline-file-trust';status=if($nativeAvailable){'cache-only-best-effort'}else{'unavailable'};count=@($binaryCache.Values|Where-Object{$_.signatureStatus -eq 'offline-file-trust-valid'}).Count}
 }else{$coverage+= [pscustomobject]@{source='executable-fingerprint';status='not-requested';count=0}}
 # Installed application hints, not proof of running software or publisher identity.
 try {
@@ -116,6 +123,7 @@ if($IncludeNetwork) {
 if($IncludeEvents) {
     $channels=@(
         @{name='Security';source='Security';ids=@(4663)},
+        @{name='Security';source='Security-WFP';ids=@(5156)},
         @{name='Microsoft-Windows-Sysmon/Operational';source='Sysmon';ids=@(3,7,12,13,14,22)},
         @{name='Microsoft-Windows-WMI-Activity/Operational';source='WMI';ids=@(5858)}
     )
@@ -153,7 +161,7 @@ if($IncludeEvents) {
         $coverage+= [pscustomobject]@{source=$channel.source;status=$status;recordsExamined=$count;count=$matched;parseErrors=$parseErrors}
     }
 }else{
-    foreach($name in @('Security','Sysmon','WMI')){$coverage+= [pscustomobject]@{source=$name;status='not-requested';count=0}}
+    foreach($name in @('Security','Security-WFP','Sysmon','WMI')){$coverage+= [pscustomobject]@{source=$name;status='not-requested';count=0}}
 }
 # A process must still have the same creation time after collection. Drop stale
 # PID correlations rather than claiming a process that has exited or been reused.

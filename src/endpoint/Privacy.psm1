@@ -29,12 +29,17 @@ function Convert-EventNumber {
 }
 function Get-ObjectCategory {
     param([string]$Path,[hashtable]$Folders)
-    foreach($name in @($Folders.Keys|Sort-Object @{Expression={([string]$Folders[$_]).Length};Descending=$true},@{Expression={$_};Descending=$false})) {
-        $root=[string]$Folders[$name]
-        if ($root -and ($Path.Equals($root,[StringComparison]::OrdinalIgnoreCase) -or
-            $Path.StartsWith($root.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase))) { return $name }
+    $candidates=@(foreach($name in $Folders.Keys){foreach($root in @($Folders[$name])){if($root){[pscustomobject]@{name=$name;root=[string]$root}}}})
+    foreach($entry in @($candidates|Sort-Object @{Expression={$_.root.Length};Descending=$true},name)){
+        $root=$entry.root
+        if($Path.Equals($root,[StringComparison]::OrdinalIgnoreCase) -or $Path.StartsWith($root.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){return $entry.name}
     }
     return $null
+}
+function Test-ObservedImage {
+    param([string]$Image,[hashtable]$Process)
+    if($Image -ieq [string]$Process['path']){return $true}
+    return ($Image -in @($Process['pathAliases']))
 }
 function Get-RegistryCategory {
     param([string]$Path)
@@ -77,7 +82,7 @@ function Convert-PrivacyEvent {
     if ($Time.ToUniversalTime() -lt $proc.started) { return }
     $category=$null; $signal=$null; $attribution='pid-image-start'
     if ($Source -eq 'Security' -and $EventId -eq 4663) {
-        if ([string]$Data.SubjectUserSid -ne $OwnerSid -or [string]$Data.ProcessName -ine $proc.path) { return }
+        if ([string]$Data.SubjectUserSid -ne $OwnerSid -or -not (Test-ObservedImage ([string]$Data['ProcessName']) $proc)) { return }
         $mask=Convert-EventNumber ([string]$Data.AccessMask)
         if ($null -eq $mask) { return }
         if ([string]$Data.ObjectType -eq 'File' -and ($mask -band 1)) {
@@ -87,8 +92,15 @@ function Convert-PrivacyEvent {
             $category=Get-RegistryCategory ([string]$Data.ObjectName)
             if ($category) { $signal='audited-registry-query' }
         }
+    } elseif ($Source -eq 'Security-WFP' -and $EventId -eq 5156) {
+        # WFP records permitted connections, not successful delivery.
+        if(-not (Test-ObservedImage ([string]$Data['Application']) $proc)){return}
+        if([string]$Data['Direction'] -eq '%%14593'){
+            $signal='outbound-connection-permitted'
+            $category=Get-AddressCategory ([string]$Data['DestAddress'])
+        }
     } elseif ($Source -eq 'Sysmon') {
-        if ([string]$Data.Image -ine $proc.path) { return }
+        if (-not (Test-ObservedImage ([string]$Data['Image']) $proc)) { return }
         switch($EventId) {
             3 { if ([string]$Data.Initiated -ieq 'true') { $signal='outbound-connection-observed';$category=Get-AddressCategory ([string]$Data.DestinationIp) } }
             7 { $signal='module-load-observed';$category=if([string]$Data.Signed -ieq 'true'){'reported-signed'}elseif([string]$Data.Signed -ieq 'false'){'reported-unsigned'}else{'signature-unknown'} }
