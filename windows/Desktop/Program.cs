@@ -22,13 +22,16 @@ internal sealed class MainWindow:Window
     readonly Collector collector=new();
     readonly CheckBox network=new(){Content="TCP snapshots",Margin=new Thickness(8)};
     readonly CheckBox events=new(){Content="Existing audit records",Margin=new Thickness(8)};
+    readonly CheckBox descendants=new(){Content="Include child process hints",Margin=new Thickness(8)};
+    readonly Button monitor=new(){Content="Start monitoring",Margin=new Thickness(8)};
+    readonly TextBox folder=new(){Width=170,Margin=new Thickness(8),ToolTip="Optional protected folder (absolute local path)"};
     readonly CheckBox hash=new(){Content="Executable hashes",Margin=new Thickness(8)};
     readonly TextBox name=new(){Width=160,Margin=new Thickness(8),ToolTip="Optional exact executable basename"};
     readonly TextBlock status=new(){Text="Idle. Collection is explicit.",Margin=new Thickness(12),TextWrapping=TextWrapping.Wrap};
     readonly Button start=new(){Content="Inspect",Margin=new Thickness(8),Padding=new Thickness(12,5,12,5)};
     readonly Button stop=new(){Content="Stop",Margin=new Thickness(8),IsEnabled=false};
     readonly Button export=new(){Content="Export JSON",Margin=new Thickness(8),IsEnabled=false};
-    readonly DataGrid processes=Grid(),connections=Grid(),activity=Grid(),reviews=Grid(),coverage=Grid();
+    readonly DataGrid groups=Grid(),processes=Grid(),connections=Grid(),activity=Grid(),reviews=Grid(),coverage=Grid();
     Snapshot? latest;
     CancellationTokenSource? pending;
     static DataGrid Grid()=>new(){IsReadOnly=true,AutoGenerateColumns=true,CanUserAddRows=false,CanUserDeleteRows=false,Margin=new Thickness(10)};
@@ -41,14 +44,15 @@ internal sealed class MainWindow:Window
         top.Children.Add(new TextBlock{Text="Shadow AI Detector  /  v0.9.1",FontSize=25,FontWeight=FontWeights.SemiBold,Margin=new Thickness(14)});
         top.Children.Add(new TextBlock{Text="Local, current user observations. Missing evidence does not establish safety.",Margin=new Thickness(14,0,14,8)});
         var toolbar=new WrapPanel();
-        foreach(var item in new UIElement[]{network,events,hash,name,start,stop,export})toolbar.Children.Add(item);
+        foreach(var item in new UIElement[]{network,events,hash,descendants,name,folder,start,monitor,stop,export})toolbar.Children.Add(item);
         top.Children.Add(toolbar);top.Children.Add(status);
         DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         var tabs=new TabControl();
-        foreach(var (label,grid) in new[]{("Processes",processes),("Network",connections),("Activity",activity),("Assessment",reviews),("Coverage",coverage)})
+        foreach(var (label,grid) in new[]{("Applications",groups),("Processes",processes),("Network",connections),("Activity",activity),("Assessment",reviews),("Coverage",coverage)})
             tabs.Items.Add(new TabItem{Header=label,Content=grid});
         root.Children.Add(tabs);Content=root;
-        start.Click+=async (_,_)=>await Inspect();
+        start.Click+=async (_,_)=>await Inspect(false);
+        monitor.Click+=async (_,_)=>await Inspect(true);
         stop.Click+=(_,_)=>pending?.Cancel();
         export.Click+=(_,_)=>{
             if(latest==null)return;
@@ -61,20 +65,25 @@ internal sealed class MainWindow:Window
         };
         Closing+=(_,_)=>pending?.Cancel();
     }
-    async Task Inspect()
+    async Task Inspect(bool repeat)
     {
         if(pending!=null)return;
-        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(120));pending=cts;
-        start.IsEnabled=false;stop.IsEnabled=true;status.Text="Inspecting selected sources...";
-        var options=new Options(network.IsChecked==true,events.IsChecked==true,hash.IsChecked==true,string.IsNullOrWhiteSpace(name.Text)?null:name.Text.Trim());
+        using var cts=new CancellationTokenSource();pending=cts;
+        start.IsEnabled=false;monitor.IsEnabled=false;stop.IsEnabled=true;status.Text="Inspecting selected sources...";
+        var options=new Options(network.IsChecked==true,events.IsChecked==true,hash.IsChecked==true,string.IsNullOrWhiteSpace(name.Text)?null:name.Text.Trim(),string.IsNullOrWhiteSpace(folder.Text)?null:folder.Text.Trim(),descendants.IsChecked==true);
         try
         {
-            latest=await Task.Run(()=>collector.Inspect(options,cts.Token),cts.Token);
+            do {
+            using var sample=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);sample.CancelAfter(TimeSpan.FromSeconds(120));
+            latest=await Task.Run(()=>collector.Inspect(options,sample.Token),sample.Token);
+            groups.ItemsSource=Collector.Group(latest);
             processes.ItemsSource=latest.Processes;connections.ItemsSource=latest.Connections;activity.ItemsSource=latest.Events;reviews.ItemsSource=latest.Assessments;coverage.ItemsSource=latest.Coverage;
             status.Text=$"{latest.Processes.Length} process observations | {latest.Connections.Length} TCP rows | {latest.Events.Length} activity records. Check coverage.";export.IsEnabled=true;
+            if(repeat)await Task.Delay(TimeSpan.FromSeconds(30),cts.Token);
+            }while(repeat&&!cts.IsCancellationRequested);
         }
         catch(OperationCanceledException){status.Text="Collection stopped or timed out. Previous snapshot retained.";}
         catch{status.Text="Inspection failed. Review authorized permissions and input.";}
-        finally{pending=null;start.IsEnabled=true;stop.IsEnabled=false;}
+        finally{pending=null;start.IsEnabled=true;monitor.IsEnabled=true;stop.IsEnabled=false;}
     }
 }

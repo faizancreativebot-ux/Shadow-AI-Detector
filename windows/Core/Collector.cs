@@ -81,31 +81,53 @@ public sealed class Collector
         var coverage=new List<SourceHealth>();
         int skipped=0;
         bool capped=false;
-        var all=Process.GetProcesses();
-        try
+        Native.ProcessHint[] all;
+        try{all=Native.ProcessHints();}
+        catch{all=[];coverage.Add(new("process-enumeration","unavailable",0));}
+        var hints=all.ToDictionary(x=>x.Pid);
+        bool Add(Native.ProcessHint hint,string app,int depth,AppProcess? parent)
         {
-            foreach(var p in all)
+            cancellation.ThrowIfCancellationRequested();
+            Native.Identity? n;
+            try{n=Native.Inspect(hint.Pid,owner,session);}catch{skipped++;return false;}
+            if(n is null||!Path.GetFileName(n.Path).Equals(hint.Exe,StringComparison.OrdinalIgnoreCase)){skipped++;return false;}
+            if(parent!=null&&n.Started<parent.Started){skipped++;return false;}
+            if(options.Fingerprint&&!metadata.ContainsKey(n.Path)&&metadata.Count<8)metadata[n.Path]=Fingerprint(n.Path);
+            metadata.TryGetValue(n.Path,out var meta);
+            native[n.Pid]=n;
+            processes.Add(new(app,n.Pid,Instance(n),depth==0?"current-user-name-hint":"current-user-lineage-hint",n.Started,meta.Item1,meta.Item2,null,null,parent?.ProcessId,depth));
+            return true;
+        }
+        foreach(var hint in all)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if(!Catalog.TryGetValue(hint.Exe,out var app))
             {
-                cancellation.ThrowIfCancellationRequested();
-                string name;
-                try{name=p.ProcessName+".exe";}catch{continue;}
-                if(!Catalog.TryGetValue(name,out var app))
-                {
-                    if(!name.Equals(options.ExactProcess,StringComparison.OrdinalIgnoreCase))continue;
-                    app="User selected application";
-                }
-                if(processes.Count>=64){capped=true;break;}
-                Native.Identity? n;
-                try{n=Native.Inspect(p.Id,owner,session);}catch{skipped++;continue;}
-                if(n is null||!Path.GetFileName(n.Path).Equals(name,StringComparison.OrdinalIgnoreCase)){skipped++;continue;}
-                if(options.Fingerprint&&!metadata.ContainsKey(n.Path)&&metadata.Count<8)metadata[n.Path]=Fingerprint(n.Path);
-                metadata.TryGetValue(n.Path,out var meta);
-                native[n.Pid]=n;
-                processes.Add(new(app,n.Pid,Instance(n),"current-user-name-hint",n.Started,meta.Item1,meta.Item2,null,null));
+                if(!hint.Exe.Equals(options.ExactProcess,StringComparison.OrdinalIgnoreCase))continue;
+                app="User selected application";
+            }
+            if(processes.Count>=64){capped=true;break;}
+            Add(hint,app,0,null);
+        }
+        for(int depth=1;options.Descendants&&depth<=4;depth++)
+        {
+            var parents=processes.Where(x=>x.LineageDepth==depth-1).ToDictionary(x=>x.ProcessId);
+            foreach(var hint in all)
+            {
+                if(native.ContainsKey(hint.Pid)||hint.Parent==hint.Pid||!parents.TryGetValue(hint.Parent,out var parent))continue;
+                if(processes.Count(x=>x.LineageDepth>0)>=64){capped=true;break;}
+                Add(hint,parent.App,depth,parent);
             }
         }
-        finally{foreach(var p in all)p.Dispose();}
-        coverage.Add(new("processes",capped?"capped":skipped>0?"partial":"snapshot-only",processes.Count,skipped));
+        var indexed=processes.ToDictionary(x=>x.ProcessId);
+        for(int i=0;i<processes.Count;i++)
+        {
+            var child=processes[i];
+            if(hints.TryGetValue(child.ProcessId,out var hint)&&hint.Parent!=child.ProcessId&&indexed.TryGetValue(hint.Parent,out var parent)&&parent.Started<=child.Started)
+                processes[i]=child with{ParentProcessId=parent.ProcessId};
+        }
+        coverage.Add(new("lineage",options.Descendants?"bounded-current-user-descendants":"recognized-parent-hints",processes.Count(x=>x.ParentProcessId!=null)));
+        coverage.Add(new("processes",all.Length==0?"unavailable":capped?"capped":skipped>0?"partial":"snapshot-only",processes.Count,skipped));
         coverage.Add(new("binary-metadata",options.Fingerprint?"bounded-on-disk-hashes":"not-requested",metadata.Values.Count(x=>x.Item1!=null)));
         var byPid=processes.ToDictionary(x=>x.ProcessId);
         var flows=new List<Flow>();
@@ -210,6 +232,7 @@ public sealed class Collector
         coverage.Add(new("continuous-etw","not-implemented",0));
         return new(2,captured,processes.ToArray(),flows.ToArray(),events.ToArray(),Assess(processes,events),coverage.ToArray());
     }
+    public static AppGroup[] Group(Snapshot snapshot)=>snapshot.Processes.GroupBy(x=>x.App).OrderBy(x=>x.Key).Select(g=>new AppGroup(g.Key,g.Count(),g.Where(x=>x.Fingerprint!=null).Select(x=>x.Fingerprint).Distinct().Count(),string.Join(", ",g.Select(x=>x.Version).Where(x=>x!=null).Distinct()),string.Join(", ",g.Select(x=>x.SignatureStatus??"not-established").Distinct()))).ToArray();
     internal static Review[] Assess(IEnumerable<AppProcess> processes,IEnumerable<Observation> evidence)
     {
         var events=evidence.ToArray();

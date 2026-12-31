@@ -31,6 +31,40 @@ internal static class Native
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     static extern uint QueryDosDevice(string name,StringBuilder target,int length);
 
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct ProcessEntry
+    {
+        public uint Size,Usage,Pid;
+        public UIntPtr Heap;
+        public uint Module,Threads,Parent;
+        public int Priority;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)] public string Exe;
+    }
+    [DllImport("kernel32.dll",SetLastError=true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    static extern SafeFileHandle CreateToolhelp32Snapshot(uint flags,uint pid);
+    [DllImport("kernel32.dll",EntryPoint="Process32FirstW",SetLastError=true,CharSet=CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    static extern bool ProcessFirst(SafeFileHandle snapshot,ref ProcessEntry entry);
+    [DllImport("kernel32.dll",EntryPoint="Process32NextW",SetLastError=true,CharSet=CharSet.Unicode)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    static extern bool ProcessNext(SafeFileHandle snapshot,ref ProcessEntry entry);
+    internal sealed record ProcessHint(int Pid,int Parent,string Exe);
+    internal static ProcessHint[] ProcessHints()
+    {
+        using var handle=CreateToolhelp32Snapshot(2,0);
+        if(handle.IsInvalid)throw new InvalidOperationException("Process snapshot unavailable");
+        var row=new ProcessEntry{Size=(uint)Marshal.SizeOf<ProcessEntry>(),Exe=""};
+        if(!ProcessFirst(handle,ref row))throw new InvalidOperationException("Process enumeration unavailable");
+        var list=new List<ProcessHint>();
+        do {
+            if(list.Count>=32768)throw new InvalidOperationException("Process enumeration cap reached");
+            if(row.Pid<=int.MaxValue&&row.Parent<=int.MaxValue)list.Add(new((int)row.Pid,(int)row.Parent,row.Exe));
+        }while(ProcessNext(handle,ref row));
+        if(Marshal.GetLastWin32Error()!=18)throw new InvalidOperationException("Incomplete process enumeration");
+        return list.ToArray();
+    }
     internal sealed record Identity(int Pid,string Path,DateTimeOffset Started);
     internal static Identity? Inspect(int pid,SecurityIdentifier owner,uint session)
     {

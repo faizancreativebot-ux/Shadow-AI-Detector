@@ -26,7 +26,13 @@ try
     using var current=Process.GetCurrentProcess();
     string name=current.ProcessName+".exe";
     var collector=new Collector();
-    var snapshot=collector.Inspect(new Options(Network:true,ExactProcess:name));
+    using var child=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"ping.exe"),"-n 20 127.0.0.1"){UseShellExecute=false,CreateNoWindow=true})??throw new Exception("Fixture child failed");
+    Snapshot snapshot;
+    try{
+        snapshot=collector.Inspect(new Options(Network:true,ExactProcess:name,Descendants:true));
+        Check(snapshot.Processes.Any(x=>x.ProcessId==child.Id&&x.ParentProcessId==Environment.ProcessId&&x.LineageDepth==1),"Actual child lineage missing");
+        Check(Collector.Group(snapshot).Any(x=>x.App=="User selected application"&&x.Processes>=2),"Grouped inventory missing");
+    }finally{if(!child.HasExited){child.Kill();child.WaitForExit(5000);}}
     var me=snapshot.Processes.Single(x=>x.ProcessId==Environment.ProcessId);
     Check(snapshot.Connections.Any(x=>x.ProcessId==me.ProcessId&&x.RemotePort==port&&x.AddressCategory=="loopback"),"Actual TCP observation missing");
     Check(snapshot.Connections.All(x=>x.BytesSent==null&&x.BytesReceived==null),"Unknown byte counters must remain null");
