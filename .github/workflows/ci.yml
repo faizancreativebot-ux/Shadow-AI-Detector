@@ -33,6 +33,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/endpoint-smoke.ps1
+      - name: Native Windows desktop smoke
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -File ./src/desktop/Desktop.ps1 -SmokeTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test composite action runner
         if: runner.os == 'Linux'
         run: node scripts/action-smoke.js

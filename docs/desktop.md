@@ -1,0 +1,22 @@
+# Windows desktop preview
+
+Open Start-ShadowAI.cmd from a trusted checkout or extracted package on Windows 11. Alternatively run:
+
+~~~powershell
+powershell.exe -NoProfile -STA -File .\src\desktop\Desktop.ps1
+~~~
+
+Windows PowerShell 5.1 and WPF are built into supported Windows installations. Node.js 22 or 24 is required only for repository scanning. Existing execution policy is respected; the launcher does not bypass it. No installation, automatic elevation, firewall change, audit configuration, background service or startup registration is performed.
+
+## Workflow
+
+1. Open Settings and opt into event records, TCP snapshots or executable fingerprints as needed.
+2. Inspect now for one snapshot, or Start monitoring to repeat foreground snapshots. The next inspection starts after the selected interval following completion. Stop or close the window to stop the worker. Monitoring and repository scanning do not overlap.
+3. Review telemetry coverage before interpreting results. An unavailable source or empty sample does not prove safety.
+4. Inspect Applications, Activity, Network and Privacy alerts. Review signals are correlations, not confirmation of disclosure.
+5. History stores up to 20 snapshot summaries in memory. Overlapping event windows can show the same evidence more than once. Export snapshot writes the latest JSON report only to a chosen file. No automatic disk history.
+6. Code scanner uses the existing static scanner on a selected local folder, and supports explicit JSON export. It does not execute the target repository. Run from a trusted environment with a trusted Node executable.
+
+This is a native WPF preview using the existing PowerShell/Node engines rather than Tauri/Rust. It is not a continuous kernel event stream, a system tray agent, an MSI installer, an authenticated publisher inventory or an independent endpoint security assessment. No complete visibility into hidden modules, screen capture, clipboard use, file reads or encrypted data transfer is claimed. See endpoint.md for telemetry limitations. CI validates synthetic WPF rendering separately from actual Windows telemetry source tests; local interactive acceptance is still required.
+
+The window can be closed without leaving a scheduled monitoring task. Worker cancellation is best effort while an OS operation is in flight. Reports may contain sensitive application names, timestamps and repository paths; save them only where intended.

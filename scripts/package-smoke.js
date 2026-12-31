@@ -17,7 +17,7 @@ try {
   const packed=JSON.parse(exec(npm,['pack','--json','--ignore-scripts','--pack-destination',work]));
   assert.equal(packed.length,1);
   const names=packed[0].files.map(f=>f.path);
-  for(const path of ['src/cli.js','src/scanner.js','src/catalog.js','src/formats.js','src/toml-evidence.js','src/history.js','src/reports.js','src/endpoint-cli.js','src/endpoint/Privacy.psm1','src/endpoint/Inspect.ps1','README.md','LICENSE','SECURITY.md','CHANGELOG.md'])assert.ok(names.includes(path),path);
+  for(const path of ['src/cli.js','src/scanner.js','src/catalog.js','src/formats.js','src/toml-evidence.js','src/history.js','src/reports.js','src/endpoint-cli.js','src/endpoint/Privacy.psm1','src/endpoint/Inspect.ps1','src/desktop/Desktop.ps1','src/desktop/Window.xaml','Start-ShadowAI.cmd','README.md','LICENSE','SECURITY.md','CHANGELOG.md'])assert.ok(names.includes(path),path);
   assert.ok(!names.some(p=>p.startsWith('test/')||p.startsWith('.git/')));
   const tarball=join(work,packed[0].filename);
   exec(npm,['install','--prefix',work,'--offline','--ignore-scripts','--no-audit','--no-fund','--package-lock=false',tarball]);

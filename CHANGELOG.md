@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 (development preview)
+
+- Native Windows WPF desktop interface, explicit foreground polling, bounded in-memory snapshot summaries, local export, scope settings and repository scanning.
+- Double-click launcher and actual WPF rendering smoke in Windows CI. No service, tray persistence, SQLite or installer.
+
 ## 0.6.0 (development preview)
 
 - Add opt-in Windows process and installed application inventory, existing audit/Sysmon/WMI diagnostic sampling, TCP snapshots, executable fingerprints and conservative local correlation alerts.
