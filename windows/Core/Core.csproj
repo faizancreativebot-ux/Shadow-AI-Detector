@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><AssemblyName>ShadowAI.Core</AssemblyName></PropertyGroup>
   <ItemGroup><FrameworkReference Include="Microsoft.WindowsDesktop.App"/></ItemGroup>
+  <ItemGroup><PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="[4.0.2]"/></ItemGroup>
 </Project>

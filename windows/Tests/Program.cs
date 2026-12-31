@@ -47,6 +47,41 @@ if(args.Length==3&&args[0]=="--scanner-fixture")
     }finally{Directory.Delete(fixture,true);}
     return;
 }
+if(args.SequenceEqual(new[]{"--etw-fixture"}))
+{
+    if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")throw new Exception("Hosted CI only");
+    Check(TraceWindow.IsAuthorizedContext(),"Authorized hosted ETW context unavailable");
+    using var self=Process.GetCurrentProcess();
+    var fixture=Path.Combine(Path.GetTempPath(),"shadow-etw-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(fixture);
+    using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+    var ready=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var capture=Task.Run(()=>TraceWindow.Collect(new Options(Network:true,ExactProcess:self.ProcessName+".exe",ProtectedFolder:fixture,Descendants:true),TimeSpan.FromSeconds(15),deadline.Token,()=>ready.TrySetResult()));
+    try{
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await Task.Delay(1000);
+        var bytes=new byte[32768];System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+        var path=Path.Combine(fixture,"synthetic.bin");await File.WriteAllBytesAsync(path,bytes,deadline.Token);
+        Check((await File.ReadAllBytesAsync(path,deadline.Token)).SequenceEqual(bytes),"Fixture read");
+        using var server=new TcpListener(IPAddress.Loopback,0);server.Start();
+        using var sender=new TcpClient();await sender.ConnectAsync(IPAddress.Loopback,((IPEndPoint)server.LocalEndpoint).Port,deadline.Token);
+        using var receiver=await server.AcceptTcpClientAsync(deadline.Token);
+        await sender.GetStream().WriteAsync(bytes,deadline.Token);
+        var actual=new byte[bytes.Length];await receiver.GetStream().ReadExactlyAsync(actual,deadline.Token);
+        Check(actual.SequenceEqual(bytes),"Receiver ground truth");
+        using var udpReceiver=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));using var udpSender=new UdpClient();
+        await udpSender.SendAsync(bytes.AsMemory(0,512),(IPEndPoint)udpReceiver.Client.LocalEndPoint!,deadline.Token);
+        Check((await udpReceiver.ReceiveAsync(deadline.Token)).Buffer.Length==512,"UDP receiver ground truth");
+        using var child=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"ping.exe"),"-n 5 127.0.0.1"){UseShellExecute=false,CreateNoWindow=true})??throw new Exception("Fixture child");
+        var report=await capture.WaitAsync(deadline.Token);
+        Check(report.Coverage.Single(x=>x.Source=="advanced-etw").Status=="bounded-window-complete","ETW coverage degraded: "+JsonSerializer.Serialize(report.Coverage));
+        Check(report.Traffic.Any(x=>x.ProcessId==Environment.ProcessId&&x.Protocol=="tcp4"&&x.AddressCategory=="loopback"&&x.ObservedSendBytes>=bytes.Length),"TCP bytes missing");
+        Check(report.Traffic.Any(x=>x.ProcessId==Environment.ProcessId&&x.Protocol=="udp4"&&x.AddressCategory=="loopback"&&x.ObservedSendBytes>=512),"UDP bytes missing");
+        Check(report.Events.Any(x=>x.ProcessId==Environment.ProcessId&&x.Signal=="file-read-request-observed"&&x.Category=="custom-folder"),"File request missing");
+        Check(!JsonSerializer.Serialize(report).Contains("synthetic.bin")&&!JsonSerializer.Serialize(report).Contains("127.0.0.1"),"Raw metadata leaked");
+        Console.WriteLine("Actual authorized ETW fixture: file request, TCP and UDP outbound event sizes, controlled receiver ground truth and redaction passed.");
+    }finally{deadline.Cancel();try{await capture;}catch{}Directory.Delete(fixture,true);}
+    return;
+}
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 using var client=new TcpClient();
 int port=((IPEndPoint)listener.LocalEndpoint).Port;

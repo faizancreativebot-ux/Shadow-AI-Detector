@@ -24,6 +24,11 @@ jobs:
       - name: Actual compiled audit fixture
         shell: pwsh
         run: ./scripts/compiled-audit-fixture.ps1
+      - name: Authorized ETW controlled fixture
+        shell: pwsh
+        run: |
+          dotnet run --project windows/Tests/Tests.csproj -c Release --no-build -- --etw-fixture
+          if($LASTEXITCODE -ne 0){throw 'ETW fixture failed'}
       - name: Publish standalone desktop
         run: dotnet publish windows/Desktop/Desktop.csproj -c Release -r win-x64 --self-contained true -o compiled-preview
       - name: Bundle and verify preserved static scanner

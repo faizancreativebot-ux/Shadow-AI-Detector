@@ -12,7 +12,7 @@ using System.IO;
 namespace ShadowAI.Core;
 public sealed class Collector
 {
-    static readonly Dictionary<string,string> Catalog=new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string,string> Catalog=new(StringComparer.OrdinalIgnoreCase)
     {
         ["claude.exe"]="Claude",["chatgpt.exe"]="ChatGPT",["codex.exe"]="Codex",["cursor.exe"]="Cursor",
         ["windsurf.exe"]="Windsurf",["copilot.exe"]="Copilot",["ollama.exe"]="Ollama",["ollama app.exe"]="Ollama",
@@ -54,14 +54,14 @@ public sealed class Collector
         var hints=events.Where(e=>e.Instance==flow.Instance&&e.Signal=="outbound-connection-observed"&&e.DestinationToken==flow.DestinationToken&&e.RemotePort==flow.RemotePort&&e.ServiceHint!=null).Select(e=>e.ServiceHint).Distinct().ToArray();
         return hints.Length==1?hints[0]:hints.Length>1?"ambiguous":null;
     }
-    static string Instance(Native.Identity p)=>p.Pid+":"+p.Started.UtcTicks;
+    internal static string Instance(Native.Identity p)=>p.Pid+":"+p.Started.UtcTicks;
     static bool EqualPath(string candidate,string path)=>candidate.Equals(path,StringComparison.OrdinalIgnoreCase)||candidate.Equals(Native.DeviceAlias(path),StringComparison.OrdinalIgnoreCase);
-    static bool Inside(string candidate,string folder)
+    internal static bool Inside(string candidate,string folder)
     {
         string root=folder.TrimEnd('\\');
         return candidate.Equals(root,StringComparison.OrdinalIgnoreCase)||candidate.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase);
     }
-    static string? RegistryCategory(string obj)
+    internal static string? RegistryCategory(string obj)
     {
         if(Regex.IsMatch(obj,@"\\(?:Cryptography|HardwareConfig|Hardware)(?:\\|$)",RegexOptions.IgnoreCase))return "device-identity";
         if(Regex.IsMatch(obj,@"\\(?:BitLocker|SecureBoot|Windows Defender|Security Center|TPM)(?:\\|$)",RegexOptions.IgnoreCase))return "security-configuration";

@@ -59,6 +59,12 @@ internal static class Inventory
         foreach(var kind in new[]{Environment.SpecialFolder.Programs,Environment.SpecialFolder.CommonPrograms}){
             string root=Environment.GetFolderPath(kind);
             if(string.IsNullOrEmpty(root))continue;
+            try{
+                if(root.Length<3||root[1]!=':'||root[2]!='\\'||new DriveInfo(root[..3]).DriveType!=DriveType.Fixed){shortcutErrors++;continue;}
+                bool redirected=false;
+                for(var ancestor=new DirectoryInfo(root);ancestor!=null;ancestor=ancestor.Parent)if((ancestor.Attributes&FileAttributes.ReparsePoint)!=0){redirected=true;break;}
+                if(redirected){shortcutErrors++;continue;}
+            }catch{shortcutErrors++;continue;}
             var pending=new Stack<(string Path,int Depth)>();pending.Push((root,0));
             while(pending.Count>0){
                 cancellation.ThrowIfCancellationRequested();

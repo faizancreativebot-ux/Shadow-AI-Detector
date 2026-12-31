@@ -23,6 +23,8 @@ internal sealed class MainWindow:Window
     readonly CheckBox network=new(){Content="TCP snapshots",Margin=new Thickness(8)};
     readonly CheckBox events=new(){Content="Existing audit records",Margin=new Thickness(8)};
     readonly CheckBox descendants=new(){Content="Include child process hints",Margin=new Thickness(8)};
+    readonly Button trace=new(){Content="Authorized ETW (30 seconds)",Margin=new Thickness(8)};
+    readonly DataGrid traceEvents=Grid(),traceTraffic=Grid(),traceHealth=Grid();
     readonly Button scan=new(){Content="Select trusted Node and scan folder",Margin=new Thickness(8)};
     readonly Button scanExport=new(){Content="Export scan JSON",Margin=new Thickness(8),IsEnabled=false};
     readonly TextBox scanReport=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.NoWrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(10)};
@@ -58,11 +60,11 @@ internal sealed class MainWindow:Window
         top.Children.Add(new TextBlock{Text="Shadow AI Detector  /  v0.9.1",FontSize=25,FontWeight=FontWeights.SemiBold,Margin=new Thickness(14)});
         top.Children.Add(new TextBlock{Text="Local, current user observations. Missing evidence does not establish safety.",Margin=new Thickness(14,0,14,8)});
         var toolbar=new WrapPanel();
-        foreach(var item in new UIElement[]{network,events,hash,descendants,persist,name,folder,start,monitor,stop,export})toolbar.Children.Add(item);
+        foreach(var item in new UIElement[]{network,events,hash,descendants,persist,name,folder,start,monitor,trace,stop,export})toolbar.Children.Add(item);
         top.Children.Add(toolbar);top.Children.Add(status);
         DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         var tabs=new TabControl();
-        foreach(var (label,grid) in new[]{("Installed hints",installed),("Observed connections",networkHistory),("Applications",groups),("Processes",processes),("Network",connections),("Activity",activity),("Assessment",reviews),("Coverage",coverage)})
+        foreach(var (label,grid) in new[]{("Advanced activity",traceEvents),("Observed ETW bytes",traceTraffic),("Trace coverage",traceHealth),("Installed hints",installed),("Observed connections",networkHistory),("Applications",groups),("Processes",processes),("Network",connections),("Activity",activity),("Assessment",reviews),("Coverage",coverage)})
             tabs.Items.Add(new TabItem{Header=label,Content=grid});
         var reviewPanel=new DockPanel();var reviewButtons=new WrapPanel();
         foreach(var button in new[]{capture,import,saveBaseline,clearBaseline})reviewButtons.Children.Add(button);
@@ -81,6 +83,22 @@ internal sealed class MainWindow:Window
         DockPanel.SetDock(codeControls,Dock.Top);codePanel.Children.Add(codeControls);codePanel.Children.Add(scanReport);
         tabs.Items.Add(new TabItem{Header="Code scanner",Content=codePanel});
         root.Children.Add(tabs);Content=root;
+        trace.Click+=async (_,_)=>{
+            if(pending!=null)return;
+            if(!TraceWindow.IsAuthorizedContext()){status.Text="Advanced tracing unavailable in this context. No automatic elevation.";return;}
+            if(MessageBox.Show(this,"Start a 30 second system trace in an authorized environment? Only selected current-user app metadata is retained; Windows trace providers can expose sensitive system activity. No payloads or trace files are saved.","Authorized collection",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            using var cts=new CancellationTokenSource();pending=cts;
+            start.IsEnabled=false;monitor.IsEnabled=false;scan.IsEnabled=false;trace.IsEnabled=false;stop.IsEnabled=true;
+            var options=new Options(Network:true,Events:true,ExactProcess:string.IsNullOrWhiteSpace(name.Text)?null:name.Text.Trim(),ProtectedFolder:string.IsNullOrWhiteSpace(folder.Text)?null:folder.Text.Trim(),Descendants:descendants.IsChecked==true);
+            status.Text="Authorized bounded ETW collection in progress...";
+            try{
+                var report=await Task.Run(()=>TraceWindow.Collect(options,TimeSpan.FromSeconds(30),cts.Token));
+                traceEvents.ItemsSource=report.Events;traceTraffic.ItemsSource=report.Traffic;traceHealth.ItemsSource=report.Coverage;
+                status.Text="Trace ended. Observed event sizes are not exact application payload or delivery evidence. Review trace coverage.";
+            }catch(OperationCanceledException){status.Text="Trace stopped.";}
+            catch{status.Text="Trace unavailable or failed; no security settings were changed.";}
+            finally{pending=null;start.IsEnabled=true;monitor.IsEnabled=true;scan.IsEnabled=true;trace.IsEnabled=true;stop.IsEnabled=false;}
+        };
         scan.Click+=async (_,_)=>{
             if(pending!=null)return;
             var node=new OpenFileDialog{Filter="Node.js executable (node.exe)|node.exe",CheckFileExists=true};
