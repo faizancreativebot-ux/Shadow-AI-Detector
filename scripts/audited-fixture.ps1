@@ -11,7 +11,7 @@ $folder=Join-Path $root 'protected'
 $file=Join-Path $folder 'synthetic.txt'
 [IO.File]::WriteAllText($file,'synthetic fixture only')
 $policy=Join-Path $env:SystemRoot 'System32\auditpol.exe'
-$backedUp=$false;$listener=$null;$client=$null;$server=$null
+$backedUp=$false;$listener=$null;$client=$null;$server=$null;$helper=$null
 try{
     & $policy /backup "/file:$backup" | Out-Null
     if($LASTEXITCODE -ne 0){throw 'Audit policy backup failed'}
@@ -32,10 +32,11 @@ try{
     $client.Connect([Net.IPAddress]::Loopback,$port)
     $server=$listener.AcceptTcpClient()
     $exe=[IO.Path]::GetFileName((Get-Process -Id $PID).Path)
+    $helper=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 40' -PassThru -WindowStyle Hidden
     $collector=Join-Path $PSScriptRoot '../src/endpoint/Inspect.ps1'
     $result=$null;$matches=@()
     for($attempt=0;$attempt -lt 3;$attempt++){
-        $raw=& $collector -ProcessName $exe -IncludeEvents -IncludeNetwork -Minutes 2 -MaxEvents 2000 -ProtectedFolder $folder
+        $raw=& $collector -ProcessName $exe -IncludeEvents -IncludeNetwork -IncludeDescendants -Minutes 2 -MaxEvents 2000 -ProtectedFolder $folder
         $result=$raw|ConvertFrom-Json
         $matches=@($result.events|Where-Object{$_.processId -eq $PID -and $_.source -eq 'Security' -and $_.signal -eq 'audited-file-read-or-list' -and $_.category -eq 'custom-folder-1'})
         if($matches.Count){break}
@@ -68,11 +69,13 @@ try{
         $state=@($result.coverage|Where-Object{$_.source -eq 'Security'})[0]
         throw ('Actual audited read not detected. Source status: '+$state.status+'; examined: '+$state.recordsExamined)
     }
+    if(-not @($result.processes|Where-Object{$_.processId -eq $helper.Id -and $_.parentHint -eq $PID -and $_.identity -eq 'lineage-hint-current-user'}).Count){throw 'Actual child process lineage not detected'}
     if(-not @($result.connections|Where-Object{$_.processId -eq $PID -and $_.category -eq 'loopback' -and $_.remotePort -eq $port}).Count){throw 'Actual loopback socket not detected'}
     if(-not @($result.assessment|Where-Object{$_.app -eq 'User selected application' -and $_.status -in @('review-observed-access','review-correlation')}).Count){throw 'Observed access did not reach decision engine'}
     if($raw.Contains('synthetic.txt') -or $raw.Contains('synthetic fixture only') -or $raw.Contains('127.0.0.1')){throw 'Raw fixture metadata leaked'}
-    Write-Output 'Actual Windows 4663 audited synthetic read, loopback TCP observation, review state and metadata minimization passed.'
+    Write-Output 'Actual Windows 4663 audited synthetic read, child process lineage, loopback TCP observation, review state and metadata minimization passed.'
 }finally{
+    if($helper -and -not $helper.HasExited){Stop-Process -Id $helper.Id -ErrorAction SilentlyContinue}
     if($server){$server.Dispose()}
     if($client){$client.Dispose()}
     if($listener){$listener.Stop()}

@@ -22,6 +22,29 @@ function Resolve-ParentHint {
     }
     return $null
 }
+function Resolve-LineageFamily {
+    param($Child,[hashtable]$Known,[int]$MaxDepth=4)
+    $key=[string]$Child.ParentProcessId
+    if(-not $Known.ContainsKey($key)){return $null}
+    $parent=$Known[$key]
+    if([uint32]$Child.ProcessId -eq [uint32]$parent.processId -or
+       -not $Child.CreationDate -or ([datetime]$parent.started).ToUniversalTime() -gt ([datetime]$Child.CreationDate).ToUniversalTime()){return $null}
+    $depth=if($parent.ContainsKey('depth')){[int]$parent.depth+1}else{1}
+    if($depth -gt $MaxDepth){return $null}
+    return [pscustomobject]@{app=$parent.app;depth=$depth}
+}
+function Get-ConnectionServiceHint {
+    param($Connection,[object[]]$Events)
+    $candidates=@($Events|Where-Object{
+        $_.PSObject.Properties['destinationToken'] -and $_.PSObject.Properties['remotePort'] -and
+        $_.signal -eq 'outbound-connection-observed' -and $_.processId -eq $Connection.processId -and
+        $_.destinationToken -eq $Connection.destinationToken -and $_.remotePort -eq $Connection.remotePort -and
+        $_.destinationHint -ne 'unclassified'
+    }|ForEach-Object{$_.destinationHint}|Sort-Object -Unique)
+    if($candidates.Count -eq 1){return [pscustomobject]@{hint=$candidates[0];attribution='same-process-ip-port-event-hint'}}
+    if($candidates.Count -gt 1){return [pscustomobject]@{hint='ambiguous';attribution='conflicting-event-hints'}}
+    return [pscustomobject]@{hint='unclassified';attribution='no-correlated-hostname'}
+}
 function Initialize-NativeSupport {
     if('ShadowAI.NativeSupport' -as [type]){return $true}
     $dll=Join-Path $PSScriptRoot 'native/ShadowAI.NativeSupport.dll'
@@ -162,4 +185,4 @@ function Compare-NetworkObservations {
         }
     }
 }
-Export-ModuleMember -Function Initialize-NativeSupport,Get-NativePathAliases,Get-ProcessGroups,Resolve-ParentHint,Get-LocalBinaryMetadata,Get-PackageFamily,Get-DestinationHint,Get-PrivacyAssessment,Compare-ObservedSnapshots,New-ObservationKey,Get-ObservationToken,Update-NetworkHistory,Compare-NetworkObservations
+Export-ModuleMember -Function Resolve-LineageFamily,Get-ConnectionServiceHint,Initialize-NativeSupport,Get-NativePathAliases,Get-ProcessGroups,Resolve-ParentHint,Get-LocalBinaryMetadata,Get-PackageFamily,Get-DestinationHint,Get-PrivacyAssessment,Compare-ObservedSnapshots,New-ObservationKey,Get-ObservationToken,Update-NetworkHistory,Compare-NetworkObservations

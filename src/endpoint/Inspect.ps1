@@ -9,6 +9,7 @@ param(
     [switch]$IncludeEvents,
     [switch]$IncludeNetwork,
     [string]$ObservationKey='',
+    [switch]$IncludeDescendants,
     [switch]$IncludeFingerprint
 )
 Set-StrictMode -Version Latest
@@ -46,18 +47,33 @@ $coverage+= [pscustomobject]@{source='native-path-mapping';status=if($nativeAvai
 $coverage+= [pscustomobject]@{source='protected-folders';status=if($ProtectedFolder.Count){'standard-and-user-selected-folders'}else{'standard-folders-only'};count=$folders.Count}
 try {
     $all=@(Get-CimInstance Win32_Process -Filter "SessionId = $session" -Property Name,ProcessId,ParentProcessId,CreationDate,ExecutablePath -ErrorAction Stop)
-    $unverified=0;$capped=$false
-    foreach($p in $all) {
+    $unverified=0;$capped=$false;$descendantCount=0;$lineageTruncated=$false
+    # First enumerate directly recognized processes, then optionally bounded,
+    # current-user descendants. No command lines or process memory are read.
+    $all=@($all|Sort-Object CreationDate,ProcessId)
+    $passes=if($IncludeDescendants){5}else{1}
+    for($pass=0;$pass -lt $passes;$pass++){
+      foreach($p in $all) {
+        if($processes.ContainsKey([string]$p.ProcessId)){continue}
+        $depth=0
         $family=Get-AiFamily ([string]$p.Name) $ProcessName
-        if(-not $family){continue}
-        if($inventory.Count -ge 64){$capped=$true;break}
+        if($pass -eq 0){
+            if(-not $family){continue}
+            if($inventory.Count -ge 64){$capped=$true;break}
+        }else{
+            if($family){continue}
+            $lineage=Resolve-LineageFamily $p $processes
+            if(-not $lineage){continue}
+            if($descendantCount -ge 64){$lineageTruncated=$true;break}
+            $family=$lineage.app;$depth=$lineage.depth
+        }
         try {
             $sid=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
             if($sid.ReturnValue -ne 0 -or $sid.Sid -ne $owner -or -not $p.ExecutablePath -or -not $p.CreationDate){$unverified++;continue}
             $time=([datetime]$p.CreationDate).ToUniversalTime()
             $instance=([string]$p.ProcessId)+':'+$time.Ticks
-            $processes[[string]$p.ProcessId]=@{app=$family;path=[string]$p.ExecutablePath;pathAliases=@(Get-NativePathAliases ([string]$p.ExecutablePath) $driveCache ($nativeAvailable -and $IncludeEvents));started=$time;instance=$instance}
-            $entry=[ordered]@{app=$family;executable=[string]$p.Name;processId=[uint32]$p.ProcessId;parentProcessId=[uint32]$p.ParentProcessId;parentHint=$null;started=$time.ToString('o');identity='name-hint-current-user';fingerprint=$null;version=$null;publisher=$null;signatureStatus='not-requested';signatureCode=$null;metadataStatus='not-requested'}
+            $processes[[string]$p.ProcessId]=@{app=$family;path=[string]$p.ExecutablePath;pathAliases=@(Get-NativePathAliases ([string]$p.ExecutablePath) $driveCache ($nativeAvailable -and $IncludeEvents));started=$time;instance=$instance;processId=[uint32]$p.ProcessId;depth=$depth}
+            $entry=[ordered]@{app=$family;executable=[string]$p.Name;processId=[uint32]$p.ProcessId;parentProcessId=[uint32]$p.ParentProcessId;parentHint=$null;started=$time.ToString('o');identity=if($depth){'lineage-hint-current-user'}else{'name-hint-current-user'};lineageDepth=$depth;fingerprint=$null;version=$null;publisher=$null;signatureStatus='not-requested';signatureCode=$null;metadataStatus='not-requested'}
             if($IncludeFingerprint){
                 $cacheKey=[string]$p.ExecutablePath
                 if(-not $binaryCache.ContainsKey($cacheKey) -and $binaryCache.Count -lt 8){
@@ -68,14 +84,16 @@ try {
                 }else{$entry.metadataStatus='unique-binary-limit'}
             }
             $inventory+= [pscustomobject]$entry
+            if($depth){$descendantCount++}
         } catch {$unverified++}
+    }
     }
     $coverage+= [pscustomobject]@{source='current-user-processes';status=if($capped){'process-limit-reached'}elseif($unverified){'partial-identity'}else{'snapshot-only'};count=$inventory.Count;unverified=$unverified}
 } catch {$coverage+= [pscustomobject]@{source='current-user-processes';status='unavailable';count=0}}
 $known=@{}
 foreach($row in $inventory){$known[[string]$row.processId]=$row}
 foreach($row in $inventory){$row.parentHint=Resolve-ParentHint $row $known}
-$coverage+= [pscustomobject]@{source='process-lineage';status='recognized-process-parent-hints-only';count=@($inventory|Where-Object{$null -ne $_.parentHint}).Count}
+$coverage+= [pscustomobject]@{source='process-lineage';status=if($IncludeDescendants){if($lineageTruncated){'descendant-limit-reached'}else{'bounded-current-user-descendant-hints'}}else{'recognized-process-parent-hints-only'};count=@($inventory|Where-Object{$null -ne $_.parentHint}).Count;descendants=@($inventory|Where-Object{$_.lineageDepth -gt 0}).Count}
 if($IncludeFingerprint){
     $coverage+= [pscustomobject]@{source='executable-fingerprint';status='bounded-unique-binaries';count=@($binaryCache.Values|Where-Object{$_.fingerprint}).Count}
     $coverage+= [pscustomobject]@{source='offline-file-trust';status=if($nativeAvailable){'cache-only-best-effort'}else{'unavailable'};count=@($binaryCache.Values|Where-Object{$_.signatureStatus -eq 'offline-file-trust-valid'}).Count}
@@ -101,6 +119,11 @@ try{
     $installed=@(@($installed)+@($packageHints)|Sort-Object -Unique)
     $coverage+= [pscustomobject]@{source='current-user-appx';status='best-effort-package-hints';count=@($packageHints|Sort-Object -Unique).Count}
 }catch{$coverage+= [pscustomobject]@{source='current-user-appx';status='unavailable';count=0}}
+try{
+    $startHints=@(foreach($entry in @(Get-StartApps -ErrorAction Stop)){Get-InstalledFamily ([string]$entry.Name)})
+    $installed=@(@($installed)+@($startHints)|Sort-Object -Unique)
+    $coverage+= [pscustomobject]@{source='current-user-start-apps';status='best-effort-display-name-hints';count=@($startHints|Sort-Object -Unique).Count}
+}catch{$coverage+= [pscustomobject]@{source='current-user-start-apps';status='unavailable';count=0}}
 if($IncludeNetwork) {
     try {
         foreach($c in @(Get-NetTCPConnection -State Established -ErrorAction Stop)){
@@ -112,9 +135,11 @@ if($IncludeNetwork) {
                 if([Math]::Abs(($current.StartTime.ToUniversalTime()-$p.started).TotalSeconds) -gt 1){continue}
                 if($connections.Count -ge 2000){break}
                 $remote=[string]$c.RemoteAddress
+                $parsedAddress=$null
+                if([Net.IPAddress]::TryParse($remote,[ref]$parsedAddress)){$remote=$parsedAddress.ToString()}
                 $destinationToken=Get-ObservationToken $ObservationKey ('destination|'+$remote)
                 $connectionToken=Get-ObservationToken $ObservationKey ('connection|'+$p.instance+'|'+$c.LocalAddress+'|'+$c.LocalPort+'|'+$remote+'|'+$c.RemotePort)
-                $connections+= [pscustomobject]@{app=$p.app;processId=$c.OwningProcess;category=Get-AddressCategory $remote;remotePort=$c.RemotePort;destinationToken=$destinationToken;connectionToken=$connectionToken;attribution='pid-start-snapshot'}
+                $connections+= [pscustomobject]@{app=$p.app;processId=$c.OwningProcess;category=Get-AddressCategory $remote;remotePort=$c.RemotePort;destinationToken=$destinationToken;connectionToken=$connectionToken;serviceHint='unclassified';serviceAttribution='no-correlated-hostname';attribution='pid-start-snapshot'}
             }catch{}
         }
         $coverage+= [pscustomobject]@{source='tcp-established';status=if($connections.Count -ge 2000){'sample-limit-reached'}else{'snapshot-only'};count=$connections.Count}
@@ -145,7 +170,7 @@ if($IncludeEvents) {
                             foreach($field in @($xml.Event.EventData.Data)){
                                 if($field -is [System.Xml.XmlElement] -and $field.HasAttribute('Name')){$data[$field.GetAttribute('Name')]=$field.InnerText}
                             }
-                            $signal=Convert-PrivacyEvent $channel.source $record.Id $record.TimeCreated $data $processes $folders $owner
+                            $signal=Convert-PrivacyEvent $channel.source $record.Id $record.TimeCreated $data $processes $folders $owner $ObservationKey
                             if($signal){$events+=$signal;$matched++}
                         }catch{$parseErrors++}
                         finally{$record.Dispose()}
@@ -174,12 +199,13 @@ foreach($key in @($processes.Keys)) {
 }
 $events=@($events|Where-Object{$valid.ContainsKey([string]$_.processId)})
 $connections=@($connections|Where-Object{$valid.ContainsKey([string]$_.processId)})
+foreach($connection in $connections){$hint=Get-ConnectionServiceHint $connection $events;$connection.serviceHint=$hint.hint;$connection.serviceAttribution=$hint.attribution}
 $alerts=@(Get-PrivacyAlerts $events)
 $applications=@(Get-ProcessGroups $inventory)
 $assessment=@(Get-PrivacyAssessment $inventory $events $alerts $coverage)
 [pscustomobject]@{
     schemaVersion=1;type='shadow-ai-endpoint';mode='foreground-snapshot';collectedAt=$started.ToString('o')
-    scope='current-user recognized or explicitly selected processes; existing telemetry only'
+    scope='current-user recognized or explicitly selected processes and optional bounded descendants; existing telemetry only'
     networkTokenScope='ephemeral keyed pseudonyms; comparable only within the same desktop session'
     installedHints=@($installed);applications=@($applications);assessment=@($assessment);processes=@($inventory);connections=@($connections);events=@($events);alerts=@($alerts);coverage=@($coverage)
     limitations=@('Name matches are not verified publisher identity.','No complete file-read or system-query visibility.','No data transmission confirmation.','No raw file paths, document content, registry values, command lines, usernames, DNS names or IP addresses in output.','No audit settings changed. Missing telemetry is not evidence of safety.')

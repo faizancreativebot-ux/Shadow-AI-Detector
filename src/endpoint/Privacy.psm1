@@ -74,7 +74,7 @@ function Get-DnsCategory {
     return 'other-domain'
 }
 function Convert-PrivacyEvent {
-    param([string]$Source,[int]$EventId,[datetime]$Time,[hashtable]$Data,[hashtable]$Processes,[hashtable]$Folders,[string]$OwnerSid)
+    param([string]$Source,[int]$EventId,[datetime]$Time,[hashtable]$Data,[hashtable]$Processes,[hashtable]$Folders,[string]$OwnerSid,[string]$ObservationKey='')
     $pidField=if($Source -eq 'WMI'){'ClientProcessId'}else{'ProcessId'}
     $number=Convert-EventNumber ([string]$Data[$pidField])
     if ($null -eq $number -or -not $Processes.ContainsKey([string]$number)) { return }
@@ -118,10 +118,18 @@ function Convert-PrivacyEvent {
         if($category){$signal='wmi-error-diagnostic';$attribution='pid-time-only'}
     }
     if ($signal) {
-        $destinationHint='not-applicable'
+        $destinationHint='not-applicable';$destinationToken=$null;$remotePort=$null
         if($Source -eq 'Sysmon' -and $EventId -eq 22){$destinationHint=Get-DestinationHint ([string]$Data.QueryName)}
-        if($Source -eq 'Sysmon' -and $EventId -eq 3){$destinationHint=Get-DestinationHint ([string]$Data['DestinationHostname'])}
-        return [pscustomobject]@{app=$proc.app;processId=$number;instance=$proc.instance;time=$Time.ToUniversalTime().ToString('o');source=$Source;eventId=$EventId;signal=$signal;category=$category;attribution=$attribution;destinationHint=$destinationHint}
+        if($Source -eq 'Sysmon' -and $EventId -eq 3){
+            $destinationHint=Get-DestinationHint ([string]$Data['DestinationHostname'])
+            $port=Convert-EventNumber ([string]$Data['DestinationPort'])
+            if($null -ne $port -and $port -le 65535){$remotePort=$port}
+            $ip=$null
+            if($ObservationKey -and [Net.IPAddress]::TryParse([string]$Data['DestinationIp'],[ref]$ip)){
+                $destinationToken=Get-ObservationToken $ObservationKey ('destination|'+$ip.ToString())
+            }
+        }
+        return [pscustomobject]@{app=$proc.app;processId=$number;instance=$proc.instance;time=$Time.ToUniversalTime().ToString('o');source=$Source;eventId=$EventId;signal=$signal;category=$category;attribution=$attribution;destinationHint=$destinationHint;destinationToken=$destinationToken;remotePort=$remotePort}
     }
 }
 function Get-PrivacyAlerts {

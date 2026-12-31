@@ -8,7 +8,8 @@ export function endpointArgs(args) {
     const arg=args.shift();
     if(seen.has(arg))throw Error('Duplicate endpoint argument');
     seen.add(arg);
-    if(arg==='--events')result.push('-IncludeEvents');
+    if(arg==='--descendants')result.push('-IncludeDescendants');
+    else if(arg==='--events')result.push('-IncludeEvents');
     else if(arg==='--network')result.push('-IncludeNetwork');
     else if(arg==='--fingerprint')result.push('-IncludeFingerprint');
     else if(arg==='--json')continue;

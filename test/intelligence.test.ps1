@@ -47,3 +47,19 @@ Assert (@(Compare-NetworkObservations $prev $curr).Count -eq 1) 'Destination cha
 $curr.coverage=@([pscustomobject]@{source='tcp-established';status='unavailable'})
 Assert (@(Compare-NetworkObservations $prev $curr).Count -eq 0) 'Incomplete sample treated as baseline'
 Write-Output 'Network token, observation history and novelty tests passed.'
+
+$parent=@{app='Claude';processId=10;started=[datetime]'2026-01-01T00:00:00Z';depth=0}
+$child=[pscustomobject]@{ProcessId=11;ParentProcessId=10;CreationDate=[datetime]'2026-01-01T00:00:01Z'}
+Assert ((Resolve-LineageFamily $child @{'10'=$parent}).depth -eq 1) 'Child lineage missed'
+$parent.depth=4
+Assert ($null -eq (Resolve-LineageFamily $child @{'10'=$parent})) 'Depth cap ignored'
+$parent.depth=0;$child.CreationDate=[datetime]'2025-01-01T00:00:00Z'
+Assert ($null -eq (Resolve-LineageFamily $child @{'10'=$parent})) 'PID reuse accepted'
+$conn=[pscustomobject]@{processId=42;destinationToken='token';remotePort=443}
+$event=[pscustomobject]@{processId=42;destinationToken='token';remotePort=443;signal='outbound-connection-observed';destinationHint='Anthropic'}
+Assert ((Get-ConnectionServiceHint $conn @($event)).hint -eq 'Anthropic') 'Correlated service hint missed'
+$event.processId=43
+Assert ((Get-ConnectionServiceHint $conn @($event)).hint -eq 'unclassified') 'Other process hostname attributed'
+$event.processId=42;$event.remotePort=80
+Assert ((Get-ConnectionServiceHint $conn @($event)).hint -eq 'unclassified') 'Other port hostname attributed'
+Write-Output 'Bounded lineage and service attribution tests passed.'

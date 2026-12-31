@@ -10,7 +10,7 @@ Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System
 $reader=[System.Xml.XmlNodeReader]::new($xaml)
 try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Close()}
 $ui=@{}
-foreach($name in @('AppGrid','AssessmentGrid','ChangeGrid','ConnectionHistoryGrid','VersionLabel','SessionLabel','StatusLabel','InspectButton','StartButton','StopButton','ExportButton','ProcessCount','EventCount','ConnectionCount','AlertCount','InstalledLabel','CoverageGrid','ProcessGrid','EventGrid','NetworkGrid','AlertGrid','HistoryGrid','RepoPath','BrowseButton','ScanButton','ExportCodeButton','CodeStatus','CodeGrid','EventsOption','NetworkOption','HashOption','CustomProcess','ProtectedFolder','MinutesInput','IntervalInput')){
+foreach($name in @('AppGrid','AssessmentGrid','ChangeGrid','ConnectionHistoryGrid','VersionLabel','SessionLabel','StatusLabel','InspectButton','StartButton','StopButton','ExportButton','ProcessCount','EventCount','ConnectionCount','AlertCount','InstalledLabel','CoverageGrid','ProcessGrid','EventGrid','NetworkGrid','AlertGrid','HistoryGrid','RepoPath','BrowseButton','ScanButton','ExportCodeButton','CodeStatus','CodeGrid','EventsOption','NetworkOption','HashOption','DescendantsOption','CustomProcess','ProtectedFolder','MinutesInput','IntervalInput')){
     $ui[$name]=$window.FindName($name)
     if($null -eq $ui[$name]){throw "Missing interface element: $name"}
 }
@@ -73,7 +73,7 @@ function Read-Options {
     if($name -and $name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9 ._()-]{0,79}\.exe$'){throw 'Use an exact executable basename.'}
     $folder=$ui.ProtectedFolder.Text.Trim()
     if($folder -and ($folder -notmatch '^[a-zA-Z]:\\' -or $folder.Contains('..') -or $folder.Contains('*') -or $folder.Contains('?'))){throw 'Use an absolute local folder without wildcards.'}
-    return @{minutes=$minutes;interval=$interval;name=$name;folder=$folder;events=[bool]$ui.EventsOption.IsChecked;network=[bool]$ui.NetworkOption.IsChecked;fingerprint=[bool]$ui.HashOption.IsChecked}
+    return @{minutes=$minutes;interval=$interval;name=$name;folder=$folder;events=[bool]$ui.EventsOption.IsChecked;network=[bool]$ui.NetworkOption.IsChecked;fingerprint=[bool]$ui.HashOption.IsChecked;descendants=[bool]$ui.DescendantsOption.IsChecked}
 }
 function Start-Inspection($options) {
     if($null -ne $script:state.job){return}
@@ -81,7 +81,7 @@ function Start-Inspection($options) {
     $script:state.job=Start-Job -ScriptBlock {
         param($collector,$o,$key)
         $ErrorActionPreference='Stop'
-        $flags=@{Minutes=$o.minutes;MaxEvents=1000;IncludeEvents=$o.events;IncludeNetwork=$o.network;IncludeFingerprint=$o.fingerprint;ObservationKey=$key}
+        $flags=@{Minutes=$o.minutes;MaxEvents=1000;IncludeEvents=$o.events;IncludeNetwork=$o.network;IncludeFingerprint=$o.fingerprint;IncludeDescendants=$o.descendants;ObservationKey=$key}
         if($o.name){$flags.ProcessName=@($o.name)}
         if($o.folder){$flags.ProtectedFolder=@($o.folder)}
         & $collector @flags
