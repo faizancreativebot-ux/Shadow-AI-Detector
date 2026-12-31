@@ -23,6 +23,15 @@ internal sealed class MainWindow:Window
     readonly CheckBox network=new(){Content="TCP snapshots",Margin=new Thickness(8)};
     readonly CheckBox events=new(){Content="Existing audit records",Margin=new Thickness(8)};
     readonly CheckBox descendants=new(){Content="Include child process hints",Margin=new Thickness(8)};
+    readonly CheckBox persist=new(){Content="Save summary counts locally",Margin=new Thickness(8)};
+    readonly Button capture=new(){Content="Capture reviewed baseline",Margin=new Thickness(8)};
+    readonly Button import=new(){Content="Import baseline",Margin=new Thickness(8)};
+    readonly Button saveBaseline=new(){Content="Export baseline",Margin=new Thickness(8)};
+    readonly Button clearBaseline=new(){Content="Clear baseline",Margin=new Thickness(8)};
+    readonly Button clearHistory=new(){Content="Clear saved summaries",Margin=new Thickness(8)};
+    readonly DataGrid history=Grid(),changes=Grid();
+    readonly string historyPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ShadowAI Detector","compiled-history.sqlite");
+    ReviewedBaseline? baseline;
     readonly Button monitor=new(){Content="Start monitoring",Margin=new Thickness(8)};
     readonly TextBox folder=new(){Width=170,Margin=new Thickness(8),ToolTip="Optional protected folder (absolute local path)"};
     readonly CheckBox hash=new(){Content="Executable hashes",Margin=new Thickness(8)};
@@ -44,13 +53,48 @@ internal sealed class MainWindow:Window
         top.Children.Add(new TextBlock{Text="Shadow AI Detector  /  v0.9.1",FontSize=25,FontWeight=FontWeights.SemiBold,Margin=new Thickness(14)});
         top.Children.Add(new TextBlock{Text="Local, current user observations. Missing evidence does not establish safety.",Margin=new Thickness(14,0,14,8)});
         var toolbar=new WrapPanel();
-        foreach(var item in new UIElement[]{network,events,hash,descendants,name,folder,start,monitor,stop,export})toolbar.Children.Add(item);
+        foreach(var item in new UIElement[]{network,events,hash,descendants,persist,name,folder,start,monitor,stop,export})toolbar.Children.Add(item);
         top.Children.Add(toolbar);top.Children.Add(status);
         DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         var tabs=new TabControl();
         foreach(var (label,grid) in new[]{("Applications",groups),("Processes",processes),("Network",connections),("Activity",activity),("Assessment",reviews),("Coverage",coverage)})
             tabs.Items.Add(new TabItem{Header=label,Content=grid});
+        var reviewPanel=new DockPanel();var reviewButtons=new WrapPanel();
+        foreach(var button in new[]{capture,import,saveBaseline,clearBaseline})reviewButtons.Children.Add(button);
+        DockPanel.SetDock(reviewButtons,Dock.Top);reviewPanel.Children.Add(reviewButtons);reviewPanel.Children.Add(changes);
+        tabs.Items.Add(new TabItem{Header="Reviewed baseline",Content=reviewPanel});
+        var historyPanel=new DockPanel();
+        var historyControls=new StackPanel();
+        historyControls.Children.Add(new TextBlock{Text="Optional local aggregate counts only. 200 rows / 30 days on writes. Not encrypted.",Margin=new Thickness(10)});
+        historyControls.Children.Add(clearHistory);
+        DockPanel.SetDock(historyControls,Dock.Top);historyPanel.Children.Add(historyControls);historyPanel.Children.Add(history);
+        tabs.Items.Add(new TabItem{Header="Saved summaries",Content=historyPanel});
         root.Children.Add(tabs);Content=root;
+        capture.Click+=(_,_)=>{
+            if(pending!=null||latest==null)return;
+            if(MessageBox.Show(this,"Use this observed sample as a reviewed reference? It does not establish safety.","Reviewed baseline",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            try{baseline=Baseline.Capture(latest);changes.ItemsSource=Array.Empty<Change>();status.Text="Reviewed reference captured.";}
+            catch{status.Text="Baseline requires complete process sample and recognized families.";}
+        };
+        import.Click+=(_,_)=>{
+            if(pending!=null)return;
+            var dialog=new OpenFileDialog{Filter="JSON (*.json)|*.json"};
+            if(dialog.ShowDialog(this)==true)try{baseline=Baseline.Import(dialog.FileName);status.Text="Reviewed reference loaded; compare next inspection.";}catch{status.Text="Invalid baseline; existing reference retained.";}
+        };
+        saveBaseline.Click+=(_,_)=>{
+            if(baseline==null||pending!=null)return;
+            var dialog=new SaveFileDialog{Filter="JSON (*.json)|*.json",FileName="shadow-ai-reviewed-baseline.json",OverwritePrompt=true};
+            if(dialog.ShowDialog(this)==true)try{File.WriteAllText(dialog.FileName,JsonSerializer.Serialize(baseline));status.Text="Baseline exported.";}catch{status.Text="Baseline export failed.";}
+        };
+        clearBaseline.Click+=(_,_)=>{if(pending==null){baseline=null;changes.ItemsSource=Array.Empty<Change>();}};
+        clearHistory.Click+=async (_,_)=>{
+            if(pending!=null)return;
+            if(MessageBox.Show(this,"Clear saved summary rows? This is not forensic erasure.","Saved summaries",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            clearHistory.IsEnabled=false;start.IsEnabled=false;monitor.IsEnabled=false;
+            try{await Task.Run(()=>ShadowAI.HistoryStore.Clear(historyPath));history.ItemsSource=null;status.Text="Saved summary rows cleared.";}
+            catch{status.Text="Saved summary clear failed.";}
+            finally{clearHistory.IsEnabled=true;start.IsEnabled=true;monitor.IsEnabled=true;}
+        };
         start.Click+=async (_,_)=>await Inspect(false);
         monitor.Click+=async (_,_)=>await Inspect(true);
         stop.Click+=(_,_)=>pending?.Cancel();
@@ -71,6 +115,7 @@ internal sealed class MainWindow:Window
         using var cts=new CancellationTokenSource();pending=cts;
         start.IsEnabled=false;monitor.IsEnabled=false;stop.IsEnabled=true;status.Text="Inspecting selected sources...";
         var options=new Options(network.IsChecked==true,events.IsChecked==true,hash.IsChecked==true,string.IsNullOrWhiteSpace(name.Text)?null:name.Text.Trim(),string.IsNullOrWhiteSpace(folder.Text)?null:folder.Text.Trim(),descendants.IsChecked==true);
+        bool save=persist.IsChecked==true;
         try
         {
             do {
@@ -79,6 +124,12 @@ internal sealed class MainWindow:Window
             groups.ItemsSource=Collector.Group(latest);
             processes.ItemsSource=latest.Processes;connections.ItemsSource=latest.Connections;activity.ItemsSource=latest.Events;reviews.ItemsSource=latest.Assessments;coverage.ItemsSource=latest.Coverage;
             status.Text=$"{latest.Processes.Length} process observations | {latest.Connections.Length} TCP rows | {latest.Events.Length} activity records. Check coverage.";export.IsEnabled=true;
+            if(baseline!=null)try{changes.ItemsSource=Baseline.Compare(baseline,latest);}catch{changes.ItemsSource=null;status.Text+=" Baseline comparison unavailable.";}
+            if(save){
+                var report=latest;
+                try{history.ItemsSource=await Task.Run(()=>ShadowAI.HistoryStore.Add(historyPath,report.CapturedAt.ToUnixTimeSeconds(),Collector.Group(report).Length,report.Processes.Length,report.Events.Length,report.Connections.Length,report.Assessments.Count(x=>x.State.StartsWith("review-",StringComparison.Ordinal))));}
+                catch{status.Text+=" Summary storage unavailable.";}
+            }
             if(repeat)await Task.Delay(TimeSpan.FromSeconds(30),cts.Token);
             }while(repeat&&!cts.IsCancellationRequested);
         }

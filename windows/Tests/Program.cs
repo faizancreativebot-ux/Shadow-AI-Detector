@@ -65,6 +65,22 @@ try
     var outbound=new Observation(me.App,me.ProcessId,me.Instance,now.AddSeconds(1),"Sysmon","outbound-connection-observed","non-private-address");
     Check(Collector.Assess(new[]{me},new[]{read,outbound}).Single().State=="review-correlation","Correlation missed");
     Check(Collector.Assess(new[]{me},new[]{read,outbound with {Instance="reused"}}).Single().State=="review-observed-access","PID reuse false correlation");
+    var fixture=Path.Combine(Path.GetTempPath(),"shadow-compiled-history-"+Guid.NewGuid().ToString("N"));
+    var db=Path.Combine(fixture,"history.sqlite");
+    try{
+        Check(ShadowAI.HistoryStore.Read(db).Length==0&&!Directory.Exists(fixture),"Read created storage");
+        Check(ShadowAI.HistoryStore.Add(db,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),1,2,3,4,1).Single().events==3,"SQLite write");
+        Check(ShadowAI.HistoryStore.Read(db).Length==1,"SQLite reopen");
+        ShadowAI.HistoryStore.Clear(db);Check(ShadowAI.HistoryStore.Read(db).Length==0,"SQLite clear");
+        var clean=snapshot with{Processes=[me with{App="Claude",Fingerprint=new string('a',64)}],Coverage=[new SourceHealth("processes","snapshot-only",1)],Events=[]};
+        var baseline=Baseline.Capture(clean);
+        var path=Path.Combine(fixture,"baseline.json");File.WriteAllText(path,JsonSerializer.Serialize(baseline));
+        var loaded=Baseline.Import(path);
+        Check(Baseline.Compare(loaded,clean).Length==0,"Identical baseline changed");
+        Check(Baseline.Compare(loaded,clean with{Processes=[clean.Processes[0] with{Fingerprint=new string('b',64)}]}).Single().Signal=="new-file-hash","Baseline drift missing");
+        Check(Baseline.Capture(clean with{Events=[read with{App="Claude",Category="custom-folder"}]}).Families[0].Events.Length==0,"Custom folder label persisted");
+        Console.WriteLine("Compiled SQLite summary and reviewed baseline tests passed.");
+    }finally{if(Directory.Exists(fixture))Directory.Delete(fixture,true);}
     Console.WriteLine("Compiled collector: actual current-user process, loopback TCP, IPv6 parsing, redaction, cancellation, and correlation passed.");
 }
 finally{listener.Stop();}
