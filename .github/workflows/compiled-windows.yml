@@ -26,6 +26,15 @@ jobs:
         run: ./scripts/compiled-audit-fixture.ps1
       - name: Publish standalone desktop
         run: dotnet publish windows/Desktop/Desktop.csproj -c Release -r win-x64 --self-contained true -o compiled-preview
+      - name: Bundle and verify preserved static scanner
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path compiled-preview/scanner/src -Force | Out-Null
+          Copy-Item src/*.js compiled-preview/scanner/src/
+          Copy-Item package.json compiled-preview/scanner/
+          $node=(Get-Command node.exe -ErrorAction Stop).Source
+          dotnet run --project windows/Tests/Tests.csproj -c Release --no-build -- --scanner-fixture $node (Resolve-Path compiled-preview/scanner/src/cli.js).Path
+          if($LASTEXITCODE -ne 0){throw 'Bundled scanner fixture failed'}
       - name: Actual WPF startup smoke and checksum
         shell: pwsh
         run: |

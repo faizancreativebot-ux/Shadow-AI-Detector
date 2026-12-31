@@ -23,6 +23,10 @@ internal sealed class MainWindow:Window
     readonly CheckBox network=new(){Content="TCP snapshots",Margin=new Thickness(8)};
     readonly CheckBox events=new(){Content="Existing audit records",Margin=new Thickness(8)};
     readonly CheckBox descendants=new(){Content="Include child process hints",Margin=new Thickness(8)};
+    readonly Button scan=new(){Content="Select trusted Node and scan folder",Margin=new Thickness(8)};
+    readonly Button scanExport=new(){Content="Export scan JSON",Margin=new Thickness(8),IsEnabled=false};
+    readonly TextBox scanReport=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.NoWrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(10)};
+    RepositoryResult? repositoryResult;
     readonly CheckBox persist=new(){Content="Save summary counts locally",Margin=new Thickness(8)};
     readonly Button capture=new(){Content="Capture reviewed baseline",Margin=new Thickness(8)};
     readonly Button import=new(){Content="Import baseline",Margin=new Thickness(8)};
@@ -70,7 +74,37 @@ internal sealed class MainWindow:Window
         historyControls.Children.Add(clearHistory);
         DockPanel.SetDock(historyControls,Dock.Top);historyPanel.Children.Add(historyControls);historyPanel.Children.Add(history);
         tabs.Items.Add(new TabItem{Header="Saved summaries",Content=historyPanel});
+        var codePanel=new DockPanel();
+        var codeControls=new StackPanel();
+        codeControls.Children.Add(new TextBlock{Text="Static repository scan. Select a trusted installed Node.js executable. Target code is not executed.",Margin=new Thickness(10)});
+        var codeButtons=new WrapPanel();codeButtons.Children.Add(scan);codeButtons.Children.Add(scanExport);codeControls.Children.Add(codeButtons);
+        DockPanel.SetDock(codeControls,Dock.Top);codePanel.Children.Add(codeControls);codePanel.Children.Add(scanReport);
+        tabs.Items.Add(new TabItem{Header="Code scanner",Content=codePanel});
         root.Children.Add(tabs);Content=root;
+        scan.Click+=async (_,_)=>{
+            if(pending!=null)return;
+            var node=new OpenFileDialog{Filter="Node.js executable (node.exe)|node.exe",CheckFileExists=true};
+            if(node.ShowDialog(this)!=true)return;
+            var target=new OpenFolderDialog{Title="Select authorized local repository"};
+            if(target.ShowDialog(this)!=true)return;
+            using var cts=new CancellationTokenSource();pending=cts;
+            start.IsEnabled=false;monitor.IsEnabled=false;scan.IsEnabled=false;stop.IsEnabled=true;
+            status.Text="Scanning local repository...";
+            try{
+                var result=await RepositoryScan.Run(node.FileName,Path.Combine(AppContext.BaseDirectory,"scanner","src","cli.js"),target.FolderName,cts.Token);
+                repositoryResult=result;
+                scanReport.Text=result.Json.Length<=1024*1024?result.Json:result.Json[..(1024*1024)]+"\n[Display capped. Full bounded report available via export.]";
+                scanExport.IsEnabled=true;
+                status.Text=result.ExitCode==0?"Repository scan completed. Observations are not a safety verdict.":"Repository scan incomplete. Review coverage.";
+            }catch(OperationCanceledException){status.Text="Repository scan stopped.";}
+            catch{status.Text="Repository scan failed; verify trusted Node and local paths.";}
+            finally{pending=null;start.IsEnabled=true;monitor.IsEnabled=true;scan.IsEnabled=true;stop.IsEnabled=false;}
+        };
+        scanExport.Click+=(_,_)=>{
+            if(repositoryResult==null)return;
+            var dialog=new SaveFileDialog{Filter="JSON (*.json)|*.json",FileName="shadow-ai-code-report.json",OverwritePrompt=true};
+            if(dialog.ShowDialog(this)==true)try{File.WriteAllText(dialog.FileName,repositoryResult.Json);status.Text="Code report exported.";}catch{status.Text="Code report export failed.";}
+        };
         capture.Click+=(_,_)=>{
             if(pending!=null||latest==null)return;
             if(MessageBox.Show(this,"Use this observed sample as a reviewed reference? It does not establish safety.","Reviewed baseline",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
@@ -114,7 +148,7 @@ internal sealed class MainWindow:Window
     {
         if(pending!=null)return;
         using var cts=new CancellationTokenSource();pending=cts;
-        start.IsEnabled=false;monitor.IsEnabled=false;stop.IsEnabled=true;status.Text="Inspecting selected sources...";
+        start.IsEnabled=false;monitor.IsEnabled=false;scan.IsEnabled=false;stop.IsEnabled=true;status.Text="Inspecting selected sources...";
         var options=new Options(network.IsChecked==true,events.IsChecked==true,hash.IsChecked==true,string.IsNullOrWhiteSpace(name.Text)?null:name.Text.Trim(),string.IsNullOrWhiteSpace(folder.Text)?null:folder.Text.Trim(),descendants.IsChecked==true);
         bool save=persist.IsChecked==true;
         try
@@ -140,6 +174,6 @@ internal sealed class MainWindow:Window
         }
         catch(OperationCanceledException){status.Text="Collection stopped or timed out. Previous snapshot retained.";}
         catch{status.Text="Inspection failed. Review authorized permissions and input.";}
-        finally{pending=null;start.IsEnabled=true;monitor.IsEnabled=true;stop.IsEnabled=false;}
+        finally{pending=null;start.IsEnabled=true;monitor.IsEnabled=true;scan.IsEnabled=true;stop.IsEnabled=false;}
     }
 }

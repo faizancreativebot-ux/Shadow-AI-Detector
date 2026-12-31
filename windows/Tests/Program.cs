@@ -35,6 +35,18 @@ if(args.Length==2&&args[0]=="--audit-fixture")
     Console.WriteLine("Compiled collector actual Windows 4663 audited synthetic file read and privacy review passed.");
     return;
 }
+if(args.Length==3&&args[0]=="--scanner-fixture")
+{
+    var fixture=Path.Combine(Path.GetTempPath(),"shadow-compiled-scanner-"+Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(fixture);
+    try{
+        File.WriteAllText(Path.Combine(fixture,"package.json"),"{\"dependencies\":{\"openai\":\"1.0.0\"}}");
+        var report=await RepositoryScan.Run(args[1],args[2],fixture);
+        Check(report.ExitCode==0&&report.Json.Contains("openai",StringComparison.OrdinalIgnoreCase),"Bundled scanner detection missing");
+        Console.WriteLine("Compiled repository bridge actual static scanner fixture passed.");
+    }finally{Directory.Delete(fixture,true);}
+    return;
+}
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 using var client=new TcpClient();
 int port=((IPEndPoint)listener.LocalEndpoint).Port;
