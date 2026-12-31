@@ -1,0 +1,34 @@
+# Windows endpoint privacy inspection (preview)
+
+This is a foreground, read-only inspection of the current user's recognized or explicitly selected applications on a Windows machine you own or are authorized to inspect. It is not an EDR, spyware detector, or complete telemetry source. It does not identify a particular hidden module or prove data theft. No service, scheduled task, driver, audit policy change, privilege escalation, network transmission, or persistent storage is installed.
+
+From the reviewed checkout, use PowerShell:
+
+~~~powershell
+.\src\endpoint\Inspect.ps1
+.\src\endpoint\Inspect.ps1 -IncludeEvents -IncludeNetwork -Minutes 15
+.\src\endpoint\Inspect.ps1 -ProcessName 'myassistant.exe' -IncludeEvents
+.\src\endpoint\Inspect.ps1 -IncludeFingerprint
+~~~
+
+The commands emit JSON to stdout. Save only if needed and keep it private. No automatic upload. Names are catalog hints, not authenticated publisher identity. Inventory covers current session/current owner processes and common uninstall registry records, not all installed packages or other users. Optional SHA256 is an on-disk executable hash, not loaded memory or signature validation; only fixed local drives, bounded file sizes, and non-reparse ancestor paths are accepted. Compare hashes manually across inspections; legitimate updates change them too.
+
+## Existing telemetry
+
+- Security 4663: audited successful file read/list and registry query rights in selected standard user folders and categorized registry paths. Requires pre-existing audit policy and matching SACL. It does not capture every ordinary file read.
+- Sysmon 3, 7, 12–14, 22: initiated connections, module loads, registry changes, DNS query hints. Requires Sysmon and relevant event configuration. Registry change is not registry read. Reported signing state comes from the event only.
+- WMI-Activity 5858: selected system-query error diagnostics, weak PID/time correlation, not an audit of successful queries.
+- Optional established TCP snapshot: address category and port, not traffic payload or historical connection coverage.
+
+Event collection is bounded to a 1–60 minute window and up to 2,000 records per channel. Only events attributed to a current recognized/selected process are returned; Security events also require the current user SID. PID, image, and creation time checks reduce attribution mistakes but are not immutable process identity. WMI diagnostics lack image confirmation. Ended processes, helpers, short-lived connections, browser extensions, unrecognized applications, encrypted traffic contents and unaudited queries may be missed. A public-looking address is not proof of an Internet destination.
+
+The only correlation alert is audited access followed within 120 seconds by an initiated non-private-address connection for the same observed process instance. This is correlation, never proof of disclosure, and can represent normal application behavior. Empty events, unavailable logs, disabled logs and sampled logs are not a clean bill of health.
+
+Reports omit raw document paths, document contents, registry values, usernames/SIDs, command lines, DNS names and IP addresses. Process names, PIDs, timestamps, categories and optional hashes are still sensitive metadata. Do not share reports without review. Existing Windows audit logs may themselves contain sensitive data; this tool reads relevant records in memory and does not modify them.
+
+Microsoft references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4663
+- https://learn.microsoft.com/sysinternals/downloads/sysmon
+- https://learn.microsoft.com/en-us/troubleshoot/windows-client/system-management-components/wmi-activity-event-5858-logged-with-resultcode-0x80041032
+
+Independent endpoint validation, sustained event capture, process lineage, permission-aware folder policies, authenticated application identity, update baselines and real audited access validation remain future work. CI exercises synthetic event transformations and a real Windows process snapshot without enabling auditing.

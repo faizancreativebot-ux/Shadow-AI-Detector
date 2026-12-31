@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0 (development preview)
+
+- Add opt-in Windows process and installed application inventory, existing audit/Sysmon/WMI diagnostic sampling, TCP snapshots, executable fingerprints and conservative local correlation alerts.
+- Keep sensitive values out of reports, distinguish unavailable telemetry, and add synthetic evidence and actual Windows inventory tests.
+
 ## 0.5.0 (development preview)
 
 - Bound actual read bytes even on invalid UTF-8/binary inputs; separate bounded lockfile size and entry limits; reject invalid dependency shapes and unsafe evidence paths.

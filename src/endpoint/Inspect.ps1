@@ -1,0 +1,149 @@
+# Explicit, foreground, read-only Windows privacy inspection. No elevation,
+# installation, persistent service, audit-policy change or network transmission.
+[CmdletBinding()]
+param(
+    [ValidateRange(1,60)][int]$Minutes=15,
+    [ValidateRange(1,2000)][int]$MaxEvents=1000,
+    [ValidateCount(0,20)][string[]]$ProcessName=@(),
+    [switch]$IncludeEvents,
+    [switch]$IncludeNetwork,
+    [switch]$IncludeFingerprint
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+if ($env:OS -ne 'Windows_NT') { throw 'Windows is required.' }
+foreach($name in $ProcessName) {
+    if($name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9 ._()-]{0,79}\.exe$'){throw 'Supply exact executable basenames only.'}
+}
+Import-Module (Join-Path $PSScriptRoot 'Privacy.psm1') -Force
+$started=[datetime]::UtcNow
+$owner=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$session=(Get-Process -Id $PID).SessionId
+$processes=@{};$inventory=@();$installed=@();$coverage=@();$events=@();$connections=@()
+$folders=@{}
+foreach($folder in @(@('documents','MyDocuments'),@('desktop','DesktopDirectory'),@('pictures','MyPictures'))) {
+    $path=[Environment]::GetFolderPath([Environment+SpecialFolder]$folder[1])
+    if($path){$folders[$folder[0]]=$path}
+}
+$downloads=Join-Path $env:USERPROFILE 'Downloads'
+$folders['downloads']=$downloads
+$coverage+= [pscustomobject]@{source='protected-folders';status='standard-folders-only';count=$folders.Count}
+try {
+    $all=@(Get-CimInstance Win32_Process -Filter "SessionId = $session" -Property Name,ProcessId,ParentProcessId,CreationDate,ExecutablePath -ErrorAction Stop)
+    $unverified=0
+    foreach($p in $all) {
+        $family=Get-AiFamily ([string]$p.Name) $ProcessName
+        if(-not $family){continue}
+        try {
+            $sid=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
+            if($sid.ReturnValue -ne 0 -or $sid.Sid -ne $owner -or -not $p.ExecutablePath -or -not $p.CreationDate){$unverified++;continue}
+            $time=([datetime]$p.CreationDate).ToUniversalTime()
+            $instance=([string]$p.ProcessId)+':'+$time.Ticks
+            $processes[[string]$p.ProcessId]=@{app=$family;path=[string]$p.ExecutablePath;started=$time;instance=$instance}
+            $entry=[ordered]@{app=$family;executable=[string]$p.Name;processId=[uint32]$p.ProcessId;started=$time.ToString('o');identity='name-hint-current-user';fingerprint=$null}
+            if($IncludeFingerprint) {
+                try {
+                    $file=Get-Item -LiteralPath $p.ExecutablePath -ErrorAction Stop
+                    if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 268435456 -or $file.FullName -notmatch '^[a-zA-Z]:\\'){throw 'Unsupported executable path'}
+                    $drive=[IO.DriveInfo]::new($file.FullName.Substring(0,3))
+                    if($drive.DriveType -ne [IO.DriveType]::Fixed){throw 'Not a fixed local drive'}
+                    # Reject ancestor reparse points to avoid traversing redirected paths.
+                    $dir=$file.Directory
+                    while($dir){if($dir.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Redirected path'};$dir=$dir.Parent}
+                    $entry.fingerprint=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                } catch {$entry.fingerprint=$null}
+            }
+            $inventory+= [pscustomobject]$entry
+        } catch {$unverified++}
+    }
+    $coverage+= [pscustomobject]@{source='current-user-processes';status=if($unverified){'partial-identity'}else{'snapshot-only'};count=$inventory.Count;unverified=$unverified}
+} catch {$coverage+= [pscustomobject]@{source='current-user-processes';status='unavailable';count=0}}
+# Installed application hints, not proof of running software or publisher identity.
+try {
+    $roots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    foreach($root in $roots) {
+        foreach($item in @(Get-ItemProperty -Path $root -Name DisplayName -ErrorAction SilentlyContinue)){
+            if($item.PSObject.Properties['DisplayName']) {
+                $family=Get-InstalledFamily ([string]$item.DisplayName)
+                if($family){$installed+=$family}
+            }
+        }
+    }
+    $installed=@($installed|Sort-Object -Unique)
+    $coverage+= [pscustomobject]@{source='uninstall-registry';status='best-effort-name-hints';count=$installed.Count}
+} catch {$coverage+= [pscustomobject]@{source='uninstall-registry';status='unavailable';count=0}}
+if($IncludeNetwork) {
+    try {
+        foreach($c in @(Get-NetTCPConnection -State Established -ErrorAction Stop)){
+            $key=[string]$c.OwningProcess
+            if(-not $processes.ContainsKey($key)){continue}
+            $p=$processes[$key]
+            try {
+                $current=Get-Process -Id $c.OwningProcess -ErrorAction Stop
+                if([Math]::Abs(($current.StartTime.ToUniversalTime()-$p.started).TotalSeconds) -gt 1){continue}
+                $connections+= [pscustomobject]@{app=$p.app;processId=$c.OwningProcess;category=Get-AddressCategory ([string]$c.RemoteAddress);remotePort=$c.RemotePort;attribution='pid-start-snapshot'}
+            }catch{}
+        }
+        $coverage+= [pscustomobject]@{source='tcp-established';status='snapshot-only';count=$connections.Count}
+    }catch{$coverage+= [pscustomobject]@{source='tcp-established';status='unavailable-or-empty';count=0}}
+}else{$coverage+= [pscustomobject]@{source='tcp-established';status='not-requested';count=0}}
+if($IncludeEvents) {
+    $channels=@(
+        @{name='Security';source='Security';ids=@(4663)},
+        @{name='Microsoft-Windows-Sysmon/Operational';source='Sysmon';ids=@(3,7,12,13,14,22)},
+        @{name='Microsoft-Windows-WMI-Activity/Operational';source='WMI';ids=@(5858)}
+    )
+    foreach($channel in $channels) {
+        $count=0;$matched=0;$status='unavailable';$parseErrors=0
+        try {
+            $log=Get-WinEvent -ListLog $channel.name -ErrorAction Stop
+            if(-not $log.IsEnabled){$status='disabled'}
+            else {
+                $status='sampled-configuration-unknown'
+                $filter=@{LogName=$channel.name;Id=$channel.ids;StartTime=$started.AddMinutes(-$Minutes).ToLocalTime();EndTime=$started.ToLocalTime()}
+                try {
+                    Get-WinEvent -FilterHashtable $filter -MaxEvents $MaxEvents -ErrorAction Stop | ForEach-Object {
+                        $record=$_
+                        $count++
+                        try {
+                            [xml]$xml=$record.ToXml()
+                            $data=@{}
+                            foreach($field in @($xml.Event.EventData.Data)){
+                                if($field -and $field.Name){$data[[string]$field.Name]=[string]$field.'#text'}
+                            }
+                            $signal=Convert-PrivacyEvent $channel.source $record.Id $record.TimeCreated $data $processes $folders $owner
+                            if($signal){$events+=$signal;$matched++}
+                        }catch{$parseErrors++}
+                        finally{$record.Dispose()}
+                    }
+                }catch{
+                    if($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*'){$status='no-matching-records-configuration-unknown'}
+                    else{$status='unavailable-or-partial'}
+                }
+                if($count -ge $MaxEvents){$status='sample-limit-reached'}
+                if($parseErrors){$status='partial-parse-errors'}
+            }
+        }catch{}
+        $coverage+= [pscustomobject]@{source=$channel.source;status=$status;recordsExamined=$count;count=$matched;parseErrors=$parseErrors}
+    }
+}else{
+    foreach($name in @('Security','Sysmon','WMI')){$coverage+= [pscustomobject]@{source=$name;status='not-requested';count=0}}
+}
+# A process must still have the same creation time after collection. Drop stale
+# PID correlations rather than claiming a process that has exited or been reused.
+$valid=@{}
+foreach($key in @($processes.Keys)) {
+    try {
+        $current=Get-Process -Id ([int]$key) -ErrorAction Stop
+        if([Math]::Abs(($current.StartTime.ToUniversalTime()-$processes[$key].started).TotalSeconds) -le 1){$valid[$key]=$true}
+    }catch{}
+}
+$events=@($events|Where-Object{$valid.ContainsKey([string]$_.processId)})
+$connections=@($connections|Where-Object{$valid.ContainsKey([string]$_.processId)})
+$alerts=@(Get-PrivacyAlerts $events)
+[pscustomobject]@{
+    schemaVersion=1;type='shadow-ai-endpoint';mode='foreground-snapshot';collectedAt=$started.ToString('o')
+    scope='current-user recognized or explicitly selected processes; existing telemetry only'
+    installedHints=@($installed);processes=@($inventory);connections=@($connections);events=@($events);alerts=@($alerts);coverage=@($coverage)
+    limitations=@('Name matches are not verified publisher identity.','No complete file-read or system-query visibility.','No data transmission confirmation.','No raw file paths, document content, registry values, command lines, usernames, DNS names or IP addresses in output.','No audit settings changed. Missing telemetry is not evidence of safety.')
+}|ConvertTo-Json -Depth 8

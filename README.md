@@ -2,7 +2,7 @@
 
 **Discover AI integrations in your codebase. Review what is allowed. Flag what changed.**
 
-A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.5.0. No paid APIs, external services, runtime dependencies or telemetry.
+A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.6.0. No paid APIs, external services, runtime dependencies or telemetry.
 
 ## Quick start
 
@@ -20,6 +20,10 @@ Scan an authorized local directory rather than executing or installing its depen
 ```sh
 node src/cli.js scan /path/to/project --json
 ```
+
+## Windows endpoint privacy preview
+
+Run `.\src\endpoint\Inspect.ps1` in PowerShell on your own Windows machine. Add `-IncludeEvents -IncludeNetwork` to inspect existing local telemetry, or `-IncludeFingerprint` for bounded executable hashes. See [endpoint scope, privacy and limitations](docs/endpoint.md). This does not change audit settings or prove data theft.
 
 ## Review and gate changes
 
@@ -80,7 +84,7 @@ SARIF 2.1.0 export is intended for compatible analysis tools. Without a policy, 
 
 ## Detection coverage
 
-| Evidence | v0.5.0 scope |
+| Evidence | v0.6.0 scope |
 | --- | --- |
 | JavaScript / TypeScript | Known npm names and aliases in package.json; multiline literal import/require heuristics; Deno npm: imports |
 | Python | Known distribution names in requirements*.txt and requirements*.in; single-line import heuristics including namespace imports |
