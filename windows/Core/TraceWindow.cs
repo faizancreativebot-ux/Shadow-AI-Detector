@@ -6,7 +6,7 @@ using System.Text;
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Session;
 namespace ShadowAI.Core;
-public sealed record TraceTraffic(string App,int ProcessId,string Instance,string Protocol,string AddressCategory,string DestinationToken,int RemotePort,long ObservedSendBytes,long ObservedReceiveBytes,int SendEvents,int ReceiveEvents,DateTimeOffset FirstSeen,DateTimeOffset LastSeen);
+public sealed record TraceTraffic(string App,int ProcessId,string Instance,string Protocol,string AddressCategory,string DestinationToken,int RemotePort,long ObservedSendBytes,long ObservedReceiveBytes,int SendEvents,int ReceiveEvents,DateTimeOffset FirstSeen,DateTimeOffset LastSeen,string FlowToken,bool StartObserved=false,bool EndObserved=false);
 public sealed record TraceReport(int SchemaVersion,DateTimeOffset Started,DateTimeOffset Ended,Observation[] Events,TraceTraffic[] Traffic,SourceHealth[] Coverage,string Accounting="ETW reported event sizes; not application payload bytes, delivery confirmation or complete flow totals");
 public static class TraceWindow
 {
@@ -30,8 +30,9 @@ public static class TraceWindow
         var key=RandomNumberGenerator.GetBytes(32);
         var evidence=new List<Observation>();
         var flows=new Dictionary<string,TraceTraffic>(StringComparer.Ordinal);
+        var pendingIo=new Dictionary<ulong,(AppProcess App,DateTimeOffset Time,string Category,int Requested,bool Read)>();
         var folders=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-        int dropped=0,unresolved=0,errors=0;
+        int dropped=0,unresolved=0,errors=0,completedIo=0;
         void AddFolder(string category,string? path){
             if(string.IsNullOrWhiteSpace(path)||path.Length<3||path[1]!=':'||path[2]!='\\')return;
             folders[path]=category;if(Native.DeviceAlias(path) is {} alias)folders[alias]=category;
@@ -45,33 +46,41 @@ public static class TraceWindow
         string Token(string value)=>Convert.ToHexString(HMACSHA256.HashData(key,Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
         DateTimeOffset Time(DateTime value)=>new(value.ToUniversalTime());
         AppProcess? Find(int pid,DateTimeOffset time)=>known.TryGetValue(pid,out var app)&&time>=app.Started?app:null;
-        void Observe(AppProcess app,DateTimeOffset time,string signal,string category){
+        void Observe(AppProcess app,DateTimeOffset time,string signal,string category,long? bytes=null){
             if(evidence.Count>=20000){dropped++;return;}
-            evidence.Add(new(app.App,app.ProcessId,app.Instance,time,"ETW",signal,category,Attribution:"etw-pid-lifecycle"));
+            evidence.Add(new(app.App,app.ProcessId,app.Instance,time,"ETW",signal,category,Attribution:"etw-pid-lifecycle",ObservedBytes:bytes));
         }
         void Safe(Action action){try{action();}catch{errors++;}}
-        void FileActivity(int pid,DateTime time,string path,bool read){
+        void FileActivity(int pid,DateTime time,string path,bool read,ulong irp,int requested){
             if(Find(pid,Time(time)) is not {} app)return;
             if(string.IsNullOrEmpty(path)){unresolved++;return;}
             var category=folders.OrderByDescending(f=>f.Key.Length).FirstOrDefault(f=>Collector.Inside(path,f.Key)).Value;
-            if(category!=null)Observe(app,Time(time),read?"file-read-request-observed":"file-write-request-observed",category);
+            if(category!=null){
+                Observe(app,Time(time),read?"file-read-request-observed":"file-write-request-observed",category,requested>=0?requested:null);
+                if(irp==0||requested<0)return;
+                if(pendingIo.Remove(irp))unresolved++;
+                if(pendingIo.Count>=4096){dropped++;return;}
+                pendingIo[irp]=(app,Time(time),category,requested,read);
+            }
         }
         void RegistryActivity(int pid,DateTime time,string path,bool query){
             if(Find(pid,Time(time)) is not {} app)return;
             if(string.IsNullOrEmpty(path)){unresolved++;return;}
             if(Collector.RegistryCategory(path) is {} category)Observe(app,Time(time),query?"registry-query-observed":"registry-set-observed",category);
         }
-        void Traffic(int pid,DateTime timestamp,IPAddress remote,int remotePort,string protocol,int size,bool send){
+        void Traffic(int pid,DateTime timestamp,IPAddress remote,int remotePort,IPAddress local,int localPort,string protocol,int size,string kind){
             var time=Time(timestamp);
             if(Find(pid,time) is not {} app)return;
-            if(size<0||remotePort<0||remotePort>65535){errors++;return;}
+            if(size<0||remotePort<0||remotePort>65535||localPort<0||localPort>65535){errors++;return;}
             var token=Token("destination|"+remote);
-            string flowKey=app.Instance+"|"+protocol+"|"+token+"|"+remotePort;
+            string flowKey=Token($"flow|{app.Instance}|{protocol}|{local}|{localPort}|{remote}|{remotePort}");
             if(!flows.TryGetValue(flowKey,out var flow)){
                 if(flows.Count>=4000){dropped++;return;}
-                flow=new(app.App,pid,app.Instance,protocol,Collector.Category(remote),token,remotePort,0,0,0,0,time,time);
+                flow=new(app.App,pid,app.Instance,protocol,Collector.Category(remote),token,remotePort,0,0,0,0,time,time,flowKey);
             }
-            flows[flowKey]=flow with{ObservedSendBytes=checked(flow.ObservedSendBytes+(send?size:0)),ObservedReceiveBytes=checked(flow.ObservedReceiveBytes+(send?0:size)),SendEvents=checked(flow.SendEvents+(send?1:0)),ReceiveEvents=checked(flow.ReceiveEvents+(send?0:1)),FirstSeen=time<flow.FirstSeen?time:flow.FirstSeen,LastSeen=time>flow.LastSeen?time:flow.LastSeen};
+            // A tuple may be reused. Mark observed boundaries without claiming
+            // immutable socket identity or continuous duration.
+            flows[flowKey]=flow with{ObservedSendBytes=checked(flow.ObservedSendBytes+(kind=="send"?size:0)),ObservedReceiveBytes=checked(flow.ObservedReceiveBytes+(kind=="receive"?size:0)),SendEvents=checked(flow.SendEvents+(kind=="send"?1:0)),ReceiveEvents=checked(flow.ReceiveEvents+(kind=="receive"?1:0)),FirstSeen=time<flow.FirstSeen?time:flow.FirstSeen,LastSeen=time>flow.LastSeen?time:flow.LastSeen,StartObserved=flow.StartObserved||kind=="start",EndObserved=flow.EndObserved||kind=="end"};
         }
         using var session=new TraceEventSession("ShadowAI-"+Guid.NewGuid().ToString("N"),TraceEventSessionOptions.Create|TraceEventSessionOptions.NoRestartOnCreate){StopOnDispose=true,BufferSizeMB=32,StackCompression=false};
         var start=DateTimeOffset.UtcNow;
@@ -99,18 +108,30 @@ public static class TraceWindow
             Observe(app,Time(data.TimeStamp),"process-stop-observed","lifecycle");known.Remove(data.ProcessID);
         });
         kernel.ImageLoad+=data=>Safe(()=>{if(Find(data.ProcessID,Time(data.TimeStamp)) is {} app)Observe(app,Time(data.TimeStamp),"image-load-observed","module-image");});
-        kernel.FileIORead+=data=>Safe(()=>FileActivity(data.ProcessID,data.TimeStamp,data.FileName,true));
-        kernel.FileIOWrite+=data=>Safe(()=>FileActivity(data.ProcessID,data.TimeStamp,data.FileName,false));
+        kernel.FileIORead+=data=>Safe(()=>FileActivity(data.ProcessID,data.TimeStamp,data.FileName,true,(ulong)data.IrpPtr,data.IoSize));
+        kernel.FileIOWrite+=data=>Safe(()=>FileActivity(data.ProcessID,data.TimeStamp,data.FileName,false,(ulong)data.IrpPtr,data.IoSize));
+        kernel.FileIOOperationEnd+=data=>Safe(()=>{
+            if(!pendingIo.Remove((ulong)data.IrpPtr,out var request))return;
+            var time=Time(data.TimeStamp);
+            ulong actual=(ulong)data.ExtraInfo;
+            if(time<request.Time||time-request.Time>TimeSpan.FromSeconds(30)||data.NtStatus!=0||actual>(ulong)request.Requested){unresolved++;return;}
+            completedIo++;
+            Observe(request.App,time,request.Read?"file-read-completed-observed":"file-write-completed-observed",request.Category,(long)actual);
+        });
         kernel.RegistryQueryValue+=data=>Safe(()=>RegistryActivity(data.ProcessID,data.TimeStamp,data.KeyName,true));
         kernel.RegistrySetValue+=data=>Safe(()=>RegistryActivity(data.ProcessID,data.TimeStamp,data.KeyName,false));
-        kernel.TcpIpSend+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,"tcp4",data.size,true));
-        kernel.TcpIpRecv+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.saddr,data.sport,"tcp4",data.size,false));
-        kernel.TcpIpSendIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,"tcp6",data.size,true));
-        kernel.TcpIpRecvIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.saddr,data.sport,"tcp6",data.size,false));
-        kernel.UdpIpSend+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,"udp4",data.size,true));
-        kernel.UdpIpRecv+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.saddr,data.sport,"udp4",data.size,false));
-        kernel.UdpIpSendIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,"udp6",data.size,true));
-        kernel.UdpIpRecvIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.saddr,data.sport,"udp6",data.size,false));
+        kernel.TcpIpSend+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,data.saddr,data.sport,"tcp4",data.size,"send"));
+        kernel.TcpIpRecv+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.saddr,data.sport,data.daddr,data.dport,"tcp4",data.size,"receive"));
+        kernel.TcpIpSendIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,data.saddr,data.sport,"tcp6",data.size,"send"));
+        kernel.TcpIpRecvIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.saddr,data.sport,data.daddr,data.dport,"tcp6",data.size,"receive"));
+        kernel.UdpIpSend+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,data.saddr,data.sport,"udp4",data.size,"send"));
+        kernel.UdpIpRecv+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.saddr,data.sport,data.daddr,data.dport,"udp4",data.size,"receive"));
+        kernel.UdpIpSendIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,data.saddr,data.sport,"udp6",data.size,"send"));
+        kernel.UdpIpRecvIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.saddr,data.sport,data.daddr,data.dport,"udp6",data.size,"receive"));
+        kernel.TcpIpConnect+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,data.saddr,data.sport,"tcp4",0,"start"));
+        kernel.TcpIpConnectIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,data.saddr,data.sport,"tcp6",0,"start"));
+        kernel.TcpIpDisconnect+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,data.saddr,data.sport,"tcp4",0,"end"));
+        kernel.TcpIpDisconnectIPV6+=data=>Safe(()=>Traffic(data.ProcessID,data.TimeStamp,data.daddr,data.dport,data.saddr,data.sport,"tcp6",0,"end"));
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancellation);limit.CancelAfter(duration);
         using var stop=limit.Token.Register(()=>{try{session.Stop();}catch{}});
         ready?.Invoke();
@@ -124,7 +145,9 @@ public static class TraceWindow
             new SourceHealth("etw-local-cap-drops",dropped==0?"none":"partial",dropped),
             new SourceHealth("etw-unresolved-attribution-or-path",unresolved==0?"none-observed":"partial",unresolved),
             new SourceHealth("etw-conversion-errors",errors==0?"none":"partial",errors),
-            new SourceHealth("etw-traffic-event-size-accounting","observed-only",flows.Count)
+            new SourceHealth("etw-traffic-event-size-accounting","observed-only",flows.Count),
+            new SourceHealth("etw-file-completion-correlation","observed-only",completedIo,pendingIo.Count),
+            new SourceHealth("etw-seed-processes",snapshot.Coverage.First(x=>x.Source=="processes").Status,snapshot.Processes.Length)
         ]);
     }
 }

@@ -71,13 +71,31 @@ if(args.SequenceEqual(new[]{"--etw-fixture"}))
         using var udpReceiver=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));using var udpSender=new UdpClient();
         await udpSender.SendAsync(bytes.AsMemory(0,512),(IPEndPoint)udpReceiver.Client.LocalEndPoint!,deadline.Token);
         Check((await udpReceiver.ReceiveAsync(deadline.Token)).Buffer.Length==512,"UDP receiver ground truth");
+        using var server6=new TcpListener(IPAddress.IPv6Loopback,0);server6.Start();
+        using var sender6=new TcpClient(AddressFamily.InterNetworkV6);await sender6.ConnectAsync(IPAddress.IPv6Loopback,((IPEndPoint)server6.LocalEndpoint).Port,deadline.Token);
+        using var receiver6=await server6.AcceptTcpClientAsync(deadline.Token);
+        await sender6.GetStream().WriteAsync(bytes,deadline.Token);
+        var actual6=new byte[bytes.Length];await receiver6.GetStream().ReadExactlyAsync(actual6,deadline.Token);
+        Check(actual6.SequenceEqual(bytes),"IPv6 receiver ground truth");
+        using var udpReceiver6=new UdpClient(new IPEndPoint(IPAddress.IPv6Loopback,0));using var udpSender6=new UdpClient(AddressFamily.InterNetworkV6);
+        await udpSender6.SendAsync(bytes.AsMemory(0,512),(IPEndPoint)udpReceiver6.Client.LocalEndPoint!,deadline.Token);
+        Check((await udpReceiver6.ReceiveAsync(deadline.Token)).Buffer.Length==512,"IPv6 UDP receiver ground truth");
         using var child=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"ping.exe"),"-n 5 127.0.0.1"){UseShellExecute=false,CreateNoWindow=true})??throw new Exception("Fixture child");
         var report=await capture.WaitAsync(deadline.Token);
         Check(report.Coverage.Single(x=>x.Source=="advanced-etw").Status=="bounded-window-complete","ETW coverage degraded: "+JsonSerializer.Serialize(report.Coverage));
         Check(report.Traffic.Any(x=>x.ProcessId==Environment.ProcessId&&x.Protocol=="tcp4"&&x.AddressCategory=="loopback"&&x.ObservedSendBytes>=bytes.Length),"TCP bytes missing");
         Check(report.Traffic.Any(x=>x.ProcessId==Environment.ProcessId&&x.Protocol=="udp4"&&x.AddressCategory=="loopback"&&x.ObservedSendBytes>=512),"UDP bytes missing");
+        Check(report.Traffic.Any(x=>x.ProcessId==Environment.ProcessId&&x.Protocol=="tcp6"&&x.AddressCategory=="loopback"&&x.ObservedSendBytes>=bytes.Length),"IPv6 TCP bytes missing");
+        Check(report.Traffic.Any(x=>x.ProcessId==Environment.ProcessId&&x.Protocol=="udp6"&&x.AddressCategory=="loopback"&&x.ObservedSendBytes>=512),"IPv6 UDP bytes missing");
+        Check(report.Traffic.Any(x=>x.ProcessId==Environment.ProcessId&&x.Protocol=="tcp4"&&x.StartObserved),"TCP lifecycle start missing");
+        foreach(string protocol in new[]{"tcp4","tcp6","udp4","udp6"}){
+            long expected=protocol.StartsWith("tcp")?bytes.Length:512;
+            var observed=report.Traffic.Where(x=>x.ProcessId==Environment.ProcessId&&x.Protocol==protocol&&x.AddressCategory=="loopback").Sum(x=>x.ObservedSendBytes);
+            Console.WriteLine("SHADOW_AI_ETW_ACCOUNTING "+JsonSerializer.Serialize(new{protocol,expectedReceiverBytes=expected,observedSendEventBytes=observed,delta=observed-expected}));
+        }
         Check(report.Events.Any(x=>x.ProcessId==Environment.ProcessId&&x.Signal=="file-read-request-observed"&&x.Category=="custom-folder"),"File request missing");
         Check(!JsonSerializer.Serialize(report).Contains("synthetic.bin")&&!JsonSerializer.Serialize(report).Contains("127.0.0.1"),"Raw metadata leaked");
+        Console.WriteLine("SHADOW_AI_ETW_COMPLETION "+JsonSerializer.Serialize(report.Coverage.Single(x=>x.Source=="etw-file-completion-correlation")));
         Console.WriteLine("Actual authorized ETW fixture: file request, TCP and UDP outbound event sizes, controlled receiver ground truth and redaction passed.");
     }finally{deadline.Cancel();try{await capture;}catch{}Directory.Delete(fixture,true);}
     return;
