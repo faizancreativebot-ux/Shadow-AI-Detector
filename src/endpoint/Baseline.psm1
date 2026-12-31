@@ -37,7 +37,7 @@ function New-ReviewedBaseline($Report){
         [pscustomobject]@{app=$app;hashes=@($hashes);events=@($events|Sort-Object -Unique);services=@($services)}
     })
     if(-not $items.Count){throw 'No recognized application families to baseline'}
-    return [pscustomobject]@{schemaVersion=1;type='shadow-ai-reviewed-baseline';capturedAt=$Report.collectedAt;applications=$items}
+    return [pscustomobject]@{schemaVersion=1;type='shadow-ai-reviewed-baseline';capturedAt=([datetimeoffset]$Report.collectedAt).ToUniversalTime().ToString('o');applications=$items}
 }
 function Test-ReviewedBaseline($Baseline){
     if($null -eq $Baseline -or $Baseline -isnot [pscustomobject]){return $false}
@@ -71,7 +71,7 @@ function Import-ReviewedBaseline([string]$Path){
         $reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$true,4096,$true)
         try{$text=$reader.ReadToEnd()}finally{$reader.Dispose()}
         if([Text.Encoding]::UTF8.GetByteCount($text) -gt 262144){throw 'Baseline file too large'}
-        $baseline=$text|ConvertFrom-Json -ErrorAction Stop
+        if((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')){$baseline=$text|ConvertFrom-Json -DateKind String -ErrorAction Stop}else{$baseline=$text|ConvertFrom-Json -ErrorAction Stop}
     }finally{$stream.Dispose()}
     if(-not (Test-ReviewedBaseline $baseline)){throw 'Invalid reviewed baseline schema'}
     return $baseline
