@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 (development preview)
+
+- Foundation remediation: application grouping, parent hints, deduplicated binary fingerprints, optional versions and current-user AppX hints.
+- Existing telemetry diagnostics, service category hints from Sysmon, session-keyed destination/socket tokens and bounded observation history.
+- Per-family evidence-based privacy review states and preceding-snapshot change observations. No complete telemetry, publisher trust or disclosure claim.
+
 ## 0.7.0 (development preview)
 
 - Native Windows WPF desktop interface, explicit foreground polling, bounded in-memory snapshot summaries, local export, scope settings and repository scanning.

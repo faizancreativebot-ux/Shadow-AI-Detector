@@ -8,6 +8,7 @@ param(
     [ValidateCount(0,10)][string[]]$ProtectedFolder=@(),
     [switch]$IncludeEvents,
     [switch]$IncludeNetwork,
+    [string]$ObservationKey='',
     [switch]$IncludeFingerprint
 )
 Set-StrictMode -Version Latest
@@ -18,6 +19,8 @@ foreach($name in $ProcessName) {
 }
 Import-Module (Join-Path $PSScriptRoot 'Privacy.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'Intelligence.psm1') -Force
+if(-not $ObservationKey){$ObservationKey=New-ObservationKey}
+if(([Convert]::FromBase64String($ObservationKey)).Length -ne 32){throw 'Invalid observation key'}
 $started=[datetime]::UtcNow
 $owner=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $session=(Get-Process -Id $PID).SessionId
@@ -101,7 +104,10 @@ if($IncludeNetwork) {
                 $current=Get-Process -Id $c.OwningProcess -ErrorAction Stop
                 if([Math]::Abs(($current.StartTime.ToUniversalTime()-$p.started).TotalSeconds) -gt 1){continue}
                 if($connections.Count -ge 2000){break}
-                $connections+= [pscustomobject]@{app=$p.app;processId=$c.OwningProcess;category=Get-AddressCategory ([string]$c.RemoteAddress);remotePort=$c.RemotePort;attribution='pid-start-snapshot'}
+                $remote=[string]$c.RemoteAddress
+                $destinationToken=Get-ObservationToken $ObservationKey ('destination|'+$remote)
+                $connectionToken=Get-ObservationToken $ObservationKey ('connection|'+$p.instance+'|'+$c.LocalAddress+'|'+$c.LocalPort+'|'+$remote+'|'+$c.RemotePort)
+                $connections+= [pscustomobject]@{app=$p.app;processId=$c.OwningProcess;category=Get-AddressCategory $remote;remotePort=$c.RemotePort;destinationToken=$destinationToken;connectionToken=$connectionToken;attribution='pid-start-snapshot'}
             }catch{}
         }
         $coverage+= [pscustomobject]@{source='tcp-established';status=if($connections.Count -ge 2000){'sample-limit-reached'}else{'snapshot-only'};count=$connections.Count}
@@ -166,6 +172,7 @@ $assessment=@(Get-PrivacyAssessment $inventory $events $alerts $coverage)
 [pscustomobject]@{
     schemaVersion=1;type='shadow-ai-endpoint';mode='foreground-snapshot';collectedAt=$started.ToString('o')
     scope='current-user recognized or explicitly selected processes; existing telemetry only'
+    networkTokenScope='ephemeral keyed pseudonyms; comparable only within the same desktop session'
     installedHints=@($installed);applications=@($applications);assessment=@($assessment);processes=@($inventory);connections=@($connections);events=@($events);alerts=@($alerts);coverage=@($coverage)
     limitations=@('Name matches are not verified publisher identity.','No complete file-read or system-query visibility.','No data transmission confirmation.','No raw file paths, document content, registry values, command lines, usernames, DNS names or IP addresses in output.','No audit settings changed. Missing telemetry is not evidence of safety.')
 }|ConvertTo-Json -Depth 8

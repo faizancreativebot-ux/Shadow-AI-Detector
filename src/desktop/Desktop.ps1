@@ -10,19 +10,27 @@ Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System
 $reader=[System.Xml.XmlNodeReader]::new($xaml)
 try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Close()}
 $ui=@{}
-foreach($name in @('VersionLabel','SessionLabel','StatusLabel','InspectButton','StartButton','StopButton','ExportButton','ProcessCount','EventCount','ConnectionCount','AlertCount','InstalledLabel','CoverageGrid','ProcessGrid','EventGrid','NetworkGrid','AlertGrid','HistoryGrid','RepoPath','BrowseButton','ScanButton','ExportCodeButton','CodeStatus','CodeGrid','EventsOption','NetworkOption','HashOption','CustomProcess','ProtectedFolder','MinutesInput','IntervalInput')){
+foreach($name in @('AppGrid','AssessmentGrid','ChangeGrid','ConnectionHistoryGrid','VersionLabel','SessionLabel','StatusLabel','InspectButton','StartButton','StopButton','ExportButton','ProcessCount','EventCount','ConnectionCount','AlertCount','InstalledLabel','CoverageGrid','ProcessGrid','EventGrid','NetworkGrid','AlertGrid','HistoryGrid','RepoPath','BrowseButton','ScanButton','ExportCodeButton','CodeStatus','CodeGrid','EventsOption','NetworkOption','HashOption','CustomProcess','ProtectedFolder','MinutesInput','IntervalInput')){
     $ui[$name]=$window.FindName($name)
     if($null -eq $ui[$name]){throw "Missing interface element: $name"}
 }
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Import-Module (Join-Path $root 'src\endpoint\Intelligence.psm1') -Force
 $version=(Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw|ConvertFrom-Json).version
 $ui.VersionLabel.Text="v$version desktop preview"
-$script:state=@{job=$null;kind='';monitor=$false;options=$null;next=[datetime]::MaxValue;deadline=[datetime]::MaxValue;latest=$null;code=$null;history=@()}
+$script:state=@{job=$null;kind='';monitor=$false;options=$null;next=[datetime]::MaxValue;deadline=[datetime]::MaxValue;latest=$null;code=$null;history=@();networkHistory=@{};observationKey=(New-ObservationKey)}
 function Set-Rows($control,$rows){$control.ItemsSource=@($rows)}
 function Render-Endpoint($report){
     if($report.type -ne 'shadow-ai-endpoint' -or $report.schemaVersion -ne 1){throw 'Invalid endpoint report'}
+    $previous=$script:state.latest
+    $changes=@(Compare-ObservedSnapshots $previous $report)+@(Compare-NetworkObservations $previous $report)
+    Update-NetworkHistory $script:state.networkHistory @($report.connections) ([datetime]$report.collectedAt)
     $script:state.latest=$report
-    $ui.ProcessCount.Text=[string]@($report.processes).Count
+    $ui.ProcessCount.Text=[string]@($report.applications).Count
+    Set-Rows $ui.AppGrid $report.applications
+    Set-Rows $ui.AssessmentGrid $report.assessment
+    Set-Rows $ui.ChangeGrid $changes
+    Set-Rows $ui.ConnectionHistoryGrid @($script:state.networkHistory.Values|Sort-Object lastSeen -Descending)
     $ui.EventCount.Text=[string]@($report.events).Count
     $ui.ConnectionCount.Text=[string]@($report.connections).Count
     $ui.AlertCount.Text=[string]@($report.alerts).Count
@@ -71,13 +79,13 @@ function Start-Inspection($options) {
     if($null -ne $script:state.job){return}
     $script:state.kind='endpoint'
     $script:state.job=Start-Job -ScriptBlock {
-        param($collector,$o)
+        param($collector,$o,$key)
         $ErrorActionPreference='Stop'
-        $flags=@{Minutes=$o.minutes;MaxEvents=1000;IncludeEvents=$o.events;IncludeNetwork=$o.network;IncludeFingerprint=$o.fingerprint}
+        $flags=@{Minutes=$o.minutes;MaxEvents=1000;IncludeEvents=$o.events;IncludeNetwork=$o.network;IncludeFingerprint=$o.fingerprint;ObservationKey=$key}
         if($o.name){$flags.ProcessName=@($o.name)}
         if($o.folder){$flags.ProtectedFolder=@($o.folder)}
         & $collector @flags
-    } -ArgumentList (Join-Path $root 'src\endpoint\Inspect.ps1'),$options
+    } -ArgumentList (Join-Path $root 'src\endpoint\Inspect.ps1'),$options,$script:state.observationKey
     $script:state.deadline=[datetime]::UtcNow.AddSeconds(120)
     $ui.StatusLabel.Text='Collecting selected local telemetry...'
     Update-Controls
@@ -169,7 +177,7 @@ $timer.Add_Tick({
 $window.Add_Closing({$timer.Stop();Stop-Collection})
 if($SmokeTest){
     # Exercise real WPF controls and renderer using synthetic data, no telemetry.
-    $fixture=[pscustomobject]@{schemaVersion=1;type='shadow-ai-endpoint';collectedAt='2026-12-31T00:00:00Z';installedHints=@('Claude');processes=@([pscustomobject]@{app='Claude';executable='claude.exe';processId=42;identity='name-hint';fingerprint=$null});events=@();connections=@();alerts=@();coverage=@([pscustomobject]@{source='Security';status='not-requested';count=0})}
+    $fixture=[pscustomobject]@{schemaVersion=1;type='shadow-ai-endpoint';collectedAt='2026-12-31T00:00:00Z';installedHints=@('Claude');applications=@([pscustomobject]@{app='Claude';processCount=1});assessment=@();processes=@([pscustomobject]@{app='Claude';executable='claude.exe';processId=42;identity='name-hint';fingerprint=$null;version=$null});events=@();connections=@();alerts=@();coverage=@([pscustomobject]@{source='Security';status='not-requested';count=0})}
     for($i=0;$i -lt 22;$i++){Render-Endpoint $fixture}
     if($ui.ProcessCount.Text -ne '1' -or $ui.CoverageGrid.ItemsSource.Count -ne 1 -or $ui.HistoryGrid.ItemsSource.Count -ne 20 -or -not $ui.ExportButton.IsEnabled){throw 'WPF endpoint rendering failed'}
     Render-Code ([pscustomobject]@{schemaVersion=1;coverage=[pscustomobject]@{complete=$false;files=1};findings=@([pscustomobject]@{id='npm:openai';path='app.js'})})

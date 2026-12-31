@@ -29,3 +29,21 @@ $new=[pscustomobject]@{applications=@(Get-ProcessGroups $rows);processes=$rows;e
 $delta=@(Compare-ObservedSnapshots $old $new)
 Assert ($delta.Count -eq 1 -and $delta[0].signal -eq 'newly-observed-binary-hash') 'Baseline drift or diagnostic false positive'
 Write-Output 'Application intelligence and privacy decision tests passed.'
+
+$key=New-ObservationKey
+$token=Get-ObservationToken $key 'destination|192.0.2.1'
+Assert ($token -eq (Get-ObservationToken $key 'destination|192.0.2.1')) 'Unstable token'
+Assert ($token -ne (Get-ObservationToken (New-ObservationKey) 'destination|192.0.2.1')) 'Token correlates across keys'
+$h=@{};$time=[datetime]'2026-01-01T00:00:00Z'
+$c=[pscustomobject]@{app='Claude';connectionToken='socket';destinationToken=$token;category='non-private-address';remotePort=443}
+Update-NetworkHistory $h @($c) $time
+Update-NetworkHistory $h @($c) ($time.AddSeconds(30))
+Assert ($h.socket.observedSpanSeconds -eq 30 -and $h.socket.observations -eq 2) 'Network history incorrect'
+$cov=@([pscustomobject]@{source='tcp-established';status='snapshot-only'})
+$prev=[pscustomobject]@{connections=@($c|Select-Object *);coverage=$cov}
+$c.destinationToken='new'
+$curr=[pscustomobject]@{connections=@($c);coverage=$cov}
+Assert (@(Compare-NetworkObservations $prev $curr).Count -eq 1) 'Destination change missed'
+$curr.coverage=@([pscustomobject]@{source='tcp-established';status='unavailable'})
+Assert (@(Compare-NetworkObservations $prev $curr).Count -eq 0) 'Incomplete sample treated as baseline'
+Write-Output 'Network token, observation history and novelty tests passed.'

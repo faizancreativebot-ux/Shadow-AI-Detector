@@ -98,4 +98,43 @@ function Compare-ObservedSnapshots {
         }
     }
 }
-Export-ModuleMember -Function Get-ProcessGroups,Resolve-ParentHint,Get-LocalBinaryMetadata,Get-PackageFamily,Get-DestinationHint,Get-PrivacyAssessment,Compare-ObservedSnapshots
+function New-ObservationKey {
+    $bytes=New-Object byte[] 32
+    $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+    try{$rng.GetBytes($bytes);return [Convert]::ToBase64String($bytes)}finally{$rng.Dispose()}
+}
+function Get-ObservationToken {
+    param([string]$Key,[string]$Value)
+    $bytes=[Convert]::FromBase64String($Key)
+    if($bytes.Length -ne 32){throw 'Invalid observation key'}
+    $hmac=[Security.Cryptography.HMACSHA256]::new($bytes)
+    try{return ([BitConverter]::ToString($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value)))).Replace('-','').ToLowerInvariant()}finally{$hmac.Dispose()}
+}
+function Update-NetworkHistory {
+    param([hashtable]$History,[object[]]$Connections,[datetime]$Time)
+    # bounded session-only history; observations do not prove socket continuity.
+    foreach($c in $Connections){
+        $key=[string]$c.connectionToken
+        if(-not $History.ContainsKey($key)){
+            if($History.Count -ge 4000){continue}
+            $History[$key]=[pscustomobject]@{app=$c.app;connectionToken=$key;destinationToken=$c.destinationToken;category=$c.category;remotePort=$c.remotePort;firstSeen=$Time.ToString('o');lastSeen=$Time.ToString('o');observations=0;observedSpanSeconds=0}
+        }
+        $row=$History[$key];$row.lastSeen=$Time.ToString('o');$row.observations++
+        $row.observedSpanSeconds=[Math]::Max(0,[int]($Time-([datetime]$row.firstSeen)).TotalSeconds)
+    }
+}
+function Compare-NetworkObservations {
+    param($Previous,$Current)
+    if($null -eq $Previous){return}
+    $priorCoverage=@($Previous.coverage|Where-Object{$_.source -eq 'tcp-established' -and $_.status -eq 'snapshot-only'})
+    $nextCoverage=@($Current.coverage|Where-Object{$_.source -eq 'tcp-established' -and $_.status -eq 'snapshot-only'})
+    if(-not $priorCoverage.Count -or -not $nextCoverage.Count){return}
+    foreach($group in @($Current.connections|Group-Object app,destinationToken)){
+        $c=$group.Group[0]
+        if(-not @($Previous.connections|Where-Object{$_.app -eq $c.app}).Count){continue}
+        if(-not @($Previous.connections|Where-Object{$_.app -eq $c.app -and $_.destinationToken -eq $c.destinationToken}).Count){
+            [pscustomobject]@{app=$c.app;signal='newly-observed-destination';detail='New destination token compared with preceding TCP sample; not a malicious destination verdict.'}
+        }
+    }
+}
+Export-ModuleMember -Function Get-ProcessGroups,Resolve-ParentHint,Get-LocalBinaryMetadata,Get-PackageFamily,Get-DestinationHint,Get-PrivacyAssessment,Compare-ObservedSnapshots,New-ObservationKey,Get-ObservationToken,Update-NetworkHistory,Compare-NetworkObservations

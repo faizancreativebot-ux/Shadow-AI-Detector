@@ -1,6 +1,6 @@
 {
   "name": "shadow-ai-detector",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Offline AI integration inventory and approval drift detection",
   "type": "module",

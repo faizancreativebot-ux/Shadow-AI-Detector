@@ -2,7 +2,7 @@
 
 **Discover AI integrations in your codebase. Review what is allowed. Flag what changed.**
 
-A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.7.0. No paid APIs, external services, runtime dependencies or telemetry.
+A local, offline CLI for developers and security teams who want a small, reviewable AI integration inventory and a pull request approval gate. Developer preview, v0.9.0. No paid APIs, external services, runtime dependencies or telemetry.
 
 ## Quick start
 
@@ -22,6 +22,8 @@ node src/cli.js scan /path/to/project --json
 ```
 
 ## Windows desktop preview
+
+The 0.9 development preview adds grouped application families, recognized parent PID hints, deduplicated optional hashes and versions, AppX name hints, session-keyed destination tokens, bounded connection observation history, snapshot novelty and per-family privacy review states. These are sampled observations, not full native event streaming, verified publisher identity or proof of disclosure.
 
 Double-click `Start-ShadowAI.cmd` in the reviewed checkout or extracted package. The native WPF window provides application inventory, sampled activity, network observations, privacy review signals, source coverage, in-memory history and repository scanning. Monitoring is explicitly started and stopped in the foreground. No service or installer is required. See [desktop documentation](docs/desktop.md).
 
@@ -88,7 +90,7 @@ SARIF 2.1.0 export is intended for compatible analysis tools. Without a policy, 
 
 ## Detection coverage
 
-| Evidence | v0.7.0 scope |
+| Evidence | v0.9.0 scope |
 | --- | --- |
 | JavaScript / TypeScript | Known npm names and aliases in package.json; multiline literal import/require heuristics; Deno npm: imports |
 | Python | Known distribution names in requirements*.txt and requirements*.in; single-line import heuristics including namespace imports |

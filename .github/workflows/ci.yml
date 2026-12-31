@@ -124,7 +124,7 @@ jobs:
       - name: Prepare double-click desktop package
         run: |
           mkdir desktop-preview
-          tar -xzf preview-artifacts/shadow-ai-detector-0.7.0.tgz -C desktop-preview --strip-components=1
+          tar -xzf preview-artifacts/shadow-ai-detector-0.9.0.tgz -C desktop-preview --strip-components=1
           test -f desktop-preview/Start-ShadowAI.cmd
           test -f desktop-preview/src/desktop/Desktop.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
