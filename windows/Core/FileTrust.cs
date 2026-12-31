@@ -69,7 +69,7 @@ namespace ShadowAI {
             if(signer==IntPtr.Zero)return null;
             IntPtr cert=WTHelperGetProvCertFromChain(signer,0);
             if(cert==IntPtr.Zero)return null;
-            ProviderCertPrefix data=(ProviderCertPrefix)Marshal.PtrToStructure(cert,typeof(ProviderCertPrefix));
+            ProviderCertPrefix data=Marshal.PtrToStructure<ProviderCertPrefix>(cert);
             if(data.Certificate==IntPtr.Zero)return null;
             using(var x509=new X509Certificate2(data.Certificate)){
                 string value=x509.GetNameInfo(X509NameType.SimpleName,false);
