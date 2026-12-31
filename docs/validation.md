@@ -25,6 +25,10 @@ CI checks three exact public Git commits without installing or executing their d
 
 npm run benchmark creates 3,001 eligible files with 601 expected evidence rows, including a 3 MiB lockfile. It records three scanner durations, median, file count, actual bytes, and process lifetime peak RSS. A separate 65 MiB binary input scenario checks that the actual read budget stops at 64 MiB even when decoding fails. Numbers are runner-specific and do not establish production performance. No artificial wall-clock performance threshold is imposed. CI results are the source of truth.
 
+## Browser CI reliability
+
+One branch-push run timed out during Chrome startup while the matching pull request run passed the actual browser assertions. Increase the bounded startup window and preserve stage-specific diagnostics; do not skip or retry failed browser assertions.
+
 ## Automated source analysis and preview packaging
 
 The Source security workflow runs a pinned CodeQL JavaScript/TypeScript security-extended scan with a read-only repository token and no Code Scanning upload. It retains the SARIF artifact for review, reports findings and fails when results are present. Zero alerts, if observed, mean only zero results from that configured analysis. This does not replace independent review.

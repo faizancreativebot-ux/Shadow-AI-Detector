@@ -11,13 +11,13 @@ import {scan,candidate,compare} from '../src/scanner.js';
 import {htmlReport} from '../src/reports.js';
 const root=mkdtempSync(join(tmpdir(),'shadow-browser-'));
 let chrome,socket;
-async function until(fn,timeout=10000) {
+async function until(fn,stage,timeout=45000) {
   const end=Date.now()+timeout;
   while(Date.now()<end) {
     try {const v=await fn();if(v)return v;}catch{}
     await delay(100);
   }
-  throw Error('Browser smoke timeout');
+  throw Error('Browser smoke timeout: '+stage);
 }
 try {
   const base=join(root,'base'),head=join(root,'candidate');
@@ -27,13 +27,14 @@ try {
   const report=scan(head);report.approval=compare(report,candidate(scan(base)));
   const path=join(root,'report.html');writeFileSync(path,htmlReport(report,JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version,true));
   const profile=join(root,'profile');mkdirSync(profile);
-  chrome=spawn(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
+  chrome=spawn(process.env.CHROME_BIN||'google-chrome',['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','pipe']});
+  let browserLog='';chrome.stderr.on('data',chunk=>{browserLog=(browserLog+chunk.toString()).slice(-4000);});
   let startupError;chrome.once('error',e=>{startupError=e;});
-  const port=await until(()=>{if(startupError)throw startupError;return readFileSync(join(profile,'DevToolsActivePort'),'utf8').split('\n')[0];});
+  const port=await until(()=>readFileSync(join(profile,'DevToolsActivePort'),'utf8').split('\n')[0],'DevTools startup').catch(e=>{throw Error((startupError?.message??e.message)+' | '+browserLog);});
   assert.match(port,/^\d+$/);
-  const targets=await until(async()=>{const r=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1000)});const list=await r.json();return list.find(t=>t.type==='page');});
+  const targets=await until(async()=>{const r=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1000)});const list=await r.json();return list.find(t=>t.type==='page');},'page discovery');
   socket=new WebSocket(targets.webSocketDebuggerUrl);
-  await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Chrome websocket open timeout')),5000);socket.addEventListener('open',()=>{clearTimeout(timeout);resolve();},{once:true});socket.addEventListener('error',()=>{clearTimeout(timeout);reject(Error('Chrome websocket failed'));},{once:true});});
+  await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Chrome websocket open timeout')),15000);socket.addEventListener('open',()=>{clearTimeout(timeout);resolve();},{once:true});socket.addEventListener('error',()=>{clearTimeout(timeout);reject(Error('Chrome websocket failed'));},{once:true});});
   let id=0;const pending=new Map(),exceptions=[],network=[];
   socket.addEventListener('message',event=>{
     const m=JSON.parse(event.data);
@@ -42,7 +43,7 @@ try {
     if(m.method==='Network.requestWillBeSent')network.push(m.params.request.url);
   });
   const send=(method,params={})=>new Promise((resolve,reject)=>{
-    const n=++id,timeout=setTimeout(()=>{pending.delete(n);reject(Error('CDP timeout: '+method));},5000);
+    const n=++id,timeout=setTimeout(()=>{pending.delete(n);reject(Error('CDP timeout: '+method));},15000);
     pending.set(n,{resolve,reject,timeout});socket.send(JSON.stringify({id:n,method,params}));
   });
   const evaluate=async expression=>{
@@ -52,7 +53,7 @@ try {
   };
   await send('Runtime.enable');await send('Network.enable');await send('Page.enable');
   await send('Page.navigate',{url:pathToFileURL(path).href});
-  await until(()=>evaluate("document.getElementById('visible')?.textContent==='2 of 2 evidence rows'"));
+  await until(()=>evaluate("document.readyState==='complete'&&document.getElementById('visible')?.textContent==='2 of 2 evidence rows'"),'report load');
   assert.equal(await evaluate("document.querySelector('h1').textContent"),'AI integration inventory');
   assert.equal(await evaluate("getComputedStyle(document.body).backgroundColor"),'rgb(16, 21, 29)');
   await evaluate("(()=>{const q=document.getElementById('search');q.value='anthropic';q.dispatchEvent(new Event('input'));})()");
