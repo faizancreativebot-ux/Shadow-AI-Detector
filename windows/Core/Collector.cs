@@ -44,6 +44,13 @@ public sealed class Collector
         string root=folder.TrimEnd('\\');
         return candidate.Equals(root,StringComparison.OrdinalIgnoreCase)||candidate.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase);
     }
+    static string? RegistryCategory(string obj)
+    {
+        if(Regex.IsMatch(obj,@"\\(?:Cryptography|HardwareConfig|Hardware)(?:\\|$)",RegexOptions.IgnoreCase))return "device-identity";
+        if(Regex.IsMatch(obj,@"\\(?:BitLocker|SecureBoot|Windows Defender|Security Center|TPM)(?:\\|$)",RegexOptions.IgnoreCase))return "security-configuration";
+        if(Regex.IsMatch(obj,@"\\(?:Tcpip|WinHttp|Internet Settings|NetworkList)(?:\\|$)",RegexOptions.IgnoreCase))return "network-configuration";
+        return null;
+    }
     static uint? Number(string? value)
     {
         if(value is null)return null;
@@ -51,21 +58,22 @@ public sealed class Collector
             return uint.TryParse(value[2..],NumberStyles.HexNumber,CultureInfo.InvariantCulture,out uint hex)?hex:null;
         return uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out uint n)?n:null;
     }
-    static (string?,string?) Fingerprint(string path)
+    static (string?,string?,string?,string?) Fingerprint(string path)
     {
         try
         {
-            if(path.Length<3||path[1]!=':'||path[2]!='\\'||new DriveInfo(path[..3]).DriveType!=DriveType.Fixed)return(null,null);
+            if(path.Length<3||path[1]!=':'||path[2]!='\\'||new DriveInfo(path[..3]).DriveType!=DriveType.Fixed)return(null,null,null,null);
             var file=new FileInfo(path);
-            if(!file.Exists||file.Length>268435456||(file.Attributes&FileAttributes.ReparsePoint)!=0)return(null,null);
-            for(var dir=file.Directory;dir!=null;dir=dir.Parent)if((dir.Attributes&FileAttributes.ReparsePoint)!=0)return(null,null);
+            if(!file.Exists||file.Length>268435456||(file.Attributes&FileAttributes.ReparsePoint)!=0)return(null,null,null,null);
+            for(var dir=file.Directory;dir!=null;dir=dir.Parent)if((dir.Attributes&FileAttributes.ReparsePoint)!=0)return(null,null,null,null);
             using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            if(stream.Length>268435456)return(null,null);
+            if(stream.Length>268435456)return(null,null,null,null);
             string hash=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
             string? v=FileVersionInfo.GetVersionInfo(path).FileVersion;
-            return(hash,v!=null&&Regex.IsMatch(v,@"\A[0-9][0-9. ,]{0,63}\z")?v:null);
+            var trust=ShadowAI.NativeSupport.VerifyFile(path);
+            return(hash,v!=null&&Regex.IsMatch(v,@"\A[0-9][0-9. ,]{0,63}\z")?v:null,trust.Status,trust.Publisher);
         }
-        catch{return(null,null);}
+        catch{return(null,null,null,null);}
     }
     public Snapshot Inspect(Options options,CancellationToken cancellation=default)
     {
@@ -77,7 +85,7 @@ public sealed class Collector
         uint session=Native.Session();
         var processes=new List<AppProcess>();
         var native=new Dictionary<int,Native.Identity>();
-        var metadata=new Dictionary<string,(string?,string?)>(StringComparer.OrdinalIgnoreCase);
+        var metadata=new Dictionary<string,(string?,string?,string?,string?)>(StringComparer.OrdinalIgnoreCase);
         var coverage=new List<SourceHealth>();
         int skipped=0;
         bool capped=false;
@@ -95,7 +103,7 @@ public sealed class Collector
             if(options.Fingerprint&&!metadata.ContainsKey(n.Path)&&metadata.Count<8)metadata[n.Path]=Fingerprint(n.Path);
             metadata.TryGetValue(n.Path,out var meta);
             native[n.Pid]=n;
-            processes.Add(new(app,n.Pid,Instance(n),depth==0?"current-user-name-hint":"current-user-lineage-hint",n.Started,meta.Item1,meta.Item2,null,null,parent?.ProcessId,depth));
+            processes.Add(new(app,n.Pid,Instance(n),depth==0?"current-user-name-hint":"current-user-lineage-hint",n.Started,meta.Item1,meta.Item2,meta.Item3,meta.Item4,parent?.ProcessId,depth));
             return true;
         }
         foreach(var hint in all)
@@ -172,7 +180,9 @@ public sealed class Collector
         string? Folder(string path)=>folders.OrderByDescending(x=>x.Key.Length).FirstOrDefault(x=>Inside(path,x.Key)).Value;
         foreach(var (channel,source,query) in new[]{
             ("Security","Security","*[System[(EventID=4663) and TimeCreated[timediff(@SystemTime) <= 900000]]]"),
-            ("Microsoft-Windows-Sysmon/Operational","Sysmon","*[System[(EventID=3 or EventID=7 or EventID=22) and TimeCreated[timediff(@SystemTime) <= 900000]]]")
+            ("Security","Security-WFP","*[System[(EventID=5156) and TimeCreated[timediff(@SystemTime) <= 900000]]]"),
+            ("Microsoft-Windows-Sysmon/Operational","Sysmon","*[System[(EventID=3 or EventID=7 or EventID=12 or EventID=13 or EventID=14 or EventID=22) and TimeCreated[timediff(@SystemTime) <= 900000]]]"),
+            ("Microsoft-Windows-WMI-Activity/Operational","WMI","*[System[(EventID=5858) and TimeCreated[timediff(@SystemTime) <= 900000]]]")
         })
         {
             if(!options.Events){coverage.Add(new(source,"not-requested",0));continue;}
@@ -195,7 +205,7 @@ public sealed class Collector
                         if(xml.Length>262144){errors++;continue;}
                         var fields=XDocument.Parse(xml).Descendants().Where(x=>x.Name.LocalName=="EventData").Elements().Where(x=>x.Name.LocalName=="Data"&&x.Attribute("Name")!=null).ToDictionary(x=>x.Attribute("Name")!.Value,x=>x.Value,StringComparer.OrdinalIgnoreCase);
                         string Field(string k)=>fields.GetValueOrDefault(k,"");
-                        uint? n=Number(Field("ProcessId"));
+                        uint? n=Number(Field(source=="WMI"?"ClientProcessId":"ProcessId"));
                         if(n is null||n>int.MaxValue||!byPid.TryGetValue((int)n,out var app)||time<app.Started||!StillCurrent((int)n))continue;
                         string? category=null,signal=null;
                         if(source=="Security"&&record.Id==4663&&Field("SubjectUserSid")==owner.Value&&EqualPath(Field("ProcessName"),native[(int)n].Path)&&(Number(Field("AccessMask"))&1)==1)
@@ -203,17 +213,23 @@ public sealed class Collector
                             if(Field("ObjectType")=="File"){category=Folder(Field("ObjectName"));signal="audited-file-read-or-list";}
                             if(Field("ObjectType")=="Key")
                             {
-                                string obj=Field("ObjectName");
-                                if(Regex.IsMatch(obj,@"\\(?:Cryptography|HardwareConfig|Hardware)(?:\\|$)",RegexOptions.IgnoreCase))category="device-identity";
-                                else if(Regex.IsMatch(obj,@"\\(?:BitLocker|SecureBoot|Windows Defender|Security Center|TPM)(?:\\|$)",RegexOptions.IgnoreCase))category="security-configuration";
-                                else if(Regex.IsMatch(obj,@"\\(?:Tcpip|WinHttp|Internet Settings|NetworkList)(?:\\|$)",RegexOptions.IgnoreCase))category="network-configuration";
+                                category=RegistryCategory(Field("ObjectName"));
                                 signal="audited-registry-query";
                             }
+                        }
+                        else if(source=="Security-WFP"&&record.Id==5156&&EqualPath(Field("Application"),native[(int)n].Path)&&Field("Direction")=="%%14593"&&IPAddress.TryParse(Field("DestAddress"),out var permitted))
+                        {category=Category(permitted);signal="outbound-connection-permitted";}
+                        else if(source=="WMI"&&record.Id==5858)
+                        {
+                            if(Regex.IsMatch(Field("Operation"),@"\bWin32_(BIOS|BaseBoard|ComputerSystemProduct|Processor|DiskDrive|PhysicalMemory)\b",RegexOptions.IgnoreCase))category="hardware-query-diagnostic";
+                            else if(Regex.IsMatch(Field("Operation"),@"\b(?:Win32_OperatingSystem|Win32_ComputerSystem|Win32_NetworkAdapterConfiguration|Win32_Tpm|Win32_EncryptableVolume|AntiVirusProduct)\b",RegexOptions.IgnoreCase))category="system-query-diagnostic";
+                            signal="wmi-error-diagnostic";
                         }
                         else if(source=="Sysmon"&&EqualPath(Field("Image"),native[(int)n].Path))
                         {
                             if(record.Id==3&&Field("Initiated").Equals("true",StringComparison.OrdinalIgnoreCase)&&IPAddress.TryParse(Field("DestinationIp"),out var ip)){category=Category(ip);signal="outbound-connection-observed";}
                             if(record.Id==7){category=Field("Signed").ToLowerInvariant() switch{"true"=>"reported-signed","false"=>"reported-unsigned",_=>"unknown"};signal="module-load-observed";}
+                            if(record.Id is 12 or 13 or 14){category=RegistryCategory(Field("TargetObject"));signal="registry-change-observed";}
                             if(record.Id==22){category="dns-query";signal="dns-query-observed";}
                         }
                         if(signal!=null&&category!=null)events.Add(new(app.App,app.ProcessId,app.Instance,time,source,signal,category));
@@ -242,6 +258,7 @@ public sealed class Collector
             bool correlation=accesses.Any(a=>rows.Any(b=>b.Instance==a.Instance&&b.Signal=="outbound-connection-observed"&&b.Category=="non-private-address"&&b.Time>=a.Time&&b.Time-a.Time<=TimeSpan.FromSeconds(120)));
             if(correlation)return new Review(app,"review-correlation","Audited access preceded an observed external connection; no transfer content established.");
             if(accesses.Length>0)return new Review(app,"review-observed-access","Determine whether audited resource access was authorized.");
+            if(rows.Any(x=>x.Signal=="wmi-error-diagnostic")&&rows.All(x=>x.Signal=="wmi-error-diagnostic"))return new Review(app,"diagnostic-only","Weak PID/time WMI error evidence; not proof of a successful query.");
             if(rows.Any(x=>x.Signal=="module-load-observed"&&x.Category=="reported-unsigned"))return new Review(app,"review-module-hint","Verify reported unsigned module with authorized security tooling.");
             return new Review(app,rows.Length>0?"observations-only":"insufficient-telemetry","No safety or disclosure verdict; review coverage.");
         }).ToArray();

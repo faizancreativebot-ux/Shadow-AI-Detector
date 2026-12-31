@@ -16,6 +16,25 @@ BinaryPrimitives.WriteUInt16BigEndian(v6.AsSpan(48),443);
 BinaryPrimitives.WriteInt32LittleEndian(v6.AsSpan(52),5);
 BinaryPrimitives.WriteInt32LittleEndian(v6.AsSpan(56),42);
 Check(Native.ParseTcp(v6,23).Single().Port==443&&Native.ParseTcp(v6,23).Single().Pid==42,"IPv6 row offsets");
+if(args.Length==2&&args[0]=="--audit-fixture")
+{
+    if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")throw new Exception("Hosted CI only");
+    string path=Path.GetFullPath(args[1]);
+    Check(File.ReadAllText(path)=="synthetic fixture only","Fixture content");
+    using var current=Process.GetCurrentProcess();
+    var engine=new Collector();
+    Snapshot? captured=null;
+    for(int attempt=0;attempt<3;attempt++){
+        captured=engine.Inspect(new Options(Events:true,ExactProcess:current.ProcessName+".exe",ProtectedFolder:Path.GetDirectoryName(path)));
+        if(captured.Events.Any(e=>e.ProcessId==Environment.ProcessId&&e.Signal=="audited-file-read-or-list"&&e.Category=="custom-folder"))break;
+        await Task.Delay(1000);
+    }
+    Check(captured!=null&&captured.Events.Any(e=>e.ProcessId==Environment.ProcessId&&e.Signal=="audited-file-read-or-list"&&e.Category=="custom-folder"),"Actual compiled audited read missing");
+    Check(captured!.Assessments.Any(e=>e.State=="review-observed-access"||e.State=="review-correlation"),"Audit review missing");
+    Check(!JsonSerializer.Serialize(captured).Contains("synthetic.txt"),"Fixture path leaked");
+    Console.WriteLine("Compiled collector actual Windows 4663 audited synthetic file read and privacy review passed.");
+    return;
+}
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 using var client=new TcpClient();
 int port=((IPEndPoint)listener.LocalEndpoint).Port;

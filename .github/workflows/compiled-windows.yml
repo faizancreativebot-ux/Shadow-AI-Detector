@@ -21,6 +21,9 @@ jobs:
           dotnet new globaljson --sdk-version ((dotnet --list-sdks | Where-Object { $_ -match '^10\.' } | Select-Object -Last 1) -split ' ')[0] --roll-forward latestPatch
       - name: Build and run actual compiled collector tests
         run: dotnet run --project windows/Tests/Tests.csproj -c Release
+      - name: Actual compiled audit fixture
+        shell: pwsh
+        run: ./scripts/compiled-audit-fixture.ps1
       - name: Publish standalone desktop
         run: dotnet publish windows/Desktop/Desktop.csproj -c Release -r win-x64 --self-contained true -o compiled-preview
       - name: Actual WPF startup smoke and checksum
