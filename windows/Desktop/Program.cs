@@ -1,0 +1,80 @@
+using ShadowAI.Core;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Text.Json;
+using Microsoft.Win32;
+using System.IO;
+namespace ShadowAI.Desktop;
+public static class Program
+{
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        var app=new Application();
+        var window=new MainWindow();
+        if(args.SequenceEqual(new[]{"--smoke"})){window.Close();return;}
+        app.Run(window);
+    }
+}
+internal sealed class MainWindow:Window
+{
+    readonly Collector collector=new();
+    readonly CheckBox network=new(){Content="TCP snapshots",Margin=new Thickness(8)};
+    readonly CheckBox events=new(){Content="Existing audit records",Margin=new Thickness(8)};
+    readonly CheckBox hash=new(){Content="Executable hashes",Margin=new Thickness(8)};
+    readonly TextBox name=new(){Width=160,Margin=new Thickness(8),ToolTip="Optional exact executable basename"};
+    readonly TextBlock status=new(){Text="Idle. Collection is explicit.",Margin=new Thickness(12),TextWrapping=TextWrapping.Wrap};
+    readonly Button start=new(){Content="Inspect",Margin=new Thickness(8),Padding=new Thickness(12,5,12,5)};
+    readonly Button stop=new(){Content="Stop",Margin=new Thickness(8),IsEnabled=false};
+    readonly Button export=new(){Content="Export JSON",Margin=new Thickness(8),IsEnabled=false};
+    readonly DataGrid processes=Grid(),connections=Grid(),activity=Grid(),reviews=Grid(),coverage=Grid();
+    Snapshot? latest;
+    CancellationTokenSource? pending;
+    static DataGrid Grid()=>new(){IsReadOnly=true,AutoGenerateColumns=true,CanUserAddRows=false,CanUserDeleteRows=false,Margin=new Thickness(10)};
+    internal MainWindow()
+    {
+        Title="Shadow AI Detector | compiled foundation preview";
+        Width=1100;Height=720;MinWidth=750;MinHeight=450;
+        var root=new DockPanel();
+        var top=new StackPanel();
+        top.Children.Add(new TextBlock{Text="Shadow AI Detector  /  v0.9.1",FontSize=25,FontWeight=FontWeights.SemiBold,Margin=new Thickness(14)});
+        top.Children.Add(new TextBlock{Text="Local, current user observations. Missing evidence does not establish safety.",Margin=new Thickness(14,0,14,8)});
+        var toolbar=new WrapPanel();
+        foreach(var item in new UIElement[]{network,events,hash,name,start,stop,export})toolbar.Children.Add(item);
+        top.Children.Add(toolbar);top.Children.Add(status);
+        DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
+        var tabs=new TabControl();
+        foreach(var (label,grid) in new[]{("Processes",processes),("Network",connections),("Activity",activity),("Assessment",reviews),("Coverage",coverage)})
+            tabs.Items.Add(new TabItem{Header=label,Content=grid});
+        root.Children.Add(tabs);Content=root;
+        start.Click+=async (_,_)=>await Inspect();
+        stop.Click+=(_,_)=>pending?.Cancel();
+        export.Click+=(_,_)=>{
+            if(latest==null)return;
+            var dialog=new SaveFileDialog{Filter="JSON (*.json)|*.json",FileName="shadow-ai-snapshot.json",OverwritePrompt=true};
+            if(dialog.ShowDialog(this)==true)
+            {
+                try{File.WriteAllText(dialog.FileName,JsonSerializer.Serialize(latest,new JsonSerializerOptions{WriteIndented=true}));status.Text="Exported. Review metadata before sharing.";}
+                catch{status.Text="Export failed.";}
+            }
+        };
+        Closing+=(_,_)=>pending?.Cancel();
+    }
+    async Task Inspect()
+    {
+        if(pending!=null)return;
+        using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(120));pending=cts;
+        start.IsEnabled=false;stop.IsEnabled=true;status.Text="Inspecting selected sources...";
+        var options=new Options(network.IsChecked==true,events.IsChecked==true,hash.IsChecked==true,string.IsNullOrWhiteSpace(name.Text)?null:name.Text.Trim());
+        try
+        {
+            latest=await Task.Run(()=>collector.Inspect(options,cts.Token),cts.Token);
+            processes.ItemsSource=latest.Processes;connections.ItemsSource=latest.Connections;activity.ItemsSource=latest.Events;reviews.ItemsSource=latest.Assessments;coverage.ItemsSource=latest.Coverage;
+            status.Text=$"{latest.Processes.Length} process observations | {latest.Connections.Length} TCP rows | {latest.Events.Length} activity records. Check coverage.";export.IsEnabled=true;
+        }
+        catch(OperationCanceledException){status.Text="Collection stopped or timed out. Previous snapshot retained.";}
+        catch{status.Text="Inspection failed. Review authorized permissions and input.";}
+        finally{pending=null;start.IsEnabled=true;stop.IsEnabled=false;}
+    }
+}

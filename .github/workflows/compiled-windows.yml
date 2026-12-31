@@ -1,0 +1,41 @@
+name: Compiled Windows foundation
+on:
+  push:
+    branches: ['feature/**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  compiled:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify hosted .NET 10 SDK
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          if (-not (dotnet --list-sdks | Select-String '^10\.')) { throw '.NET 10 SDK missing' }
+          dotnet new globaljson --sdk-version ((dotnet --list-sdks | Where-Object { $_ -match '^10\.' } | Select-Object -Last 1) -split ' ')[0] --roll-forward latestPatch
+      - name: Build and run actual compiled collector tests
+        run: dotnet run --project windows/Tests/Tests.csproj -c Release
+      - name: Publish standalone desktop
+        run: dotnet publish windows/Desktop/Desktop.csproj -c Release -r win-x64 --self-contained true -o compiled-preview
+      - name: Actual WPF startup smoke and checksum
+        shell: pwsh
+        run: |
+          $p=Start-Process -FilePath ./compiled-preview/ShadowAI.Desktop.exe -ArgumentList '--smoke' -PassThru
+          if(-not $p.WaitForExit(30000)){ $p.Kill(); throw 'Desktop startup timeout' }
+          if($p.ExitCode -ne 0){throw "Desktop startup failed: $($p.ExitCode)"}
+          Compress-Archive -Path compiled-preview/* -DestinationPath ShadowAI-compiled-foundation.zip
+          (Get-FileHash ShadowAI-compiled-foundation.zip -Algorithm SHA256).Hash.ToLowerInvariant() + '  ShadowAI-compiled-foundation.zip' | Set-Content SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0af93d22962f4752f3646cd9
+        with:
+          name: shadow-ai-compiled-foundation
+          path: |
+            ShadowAI-compiled-foundation.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

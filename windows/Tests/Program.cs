@@ -1,0 +1,45 @@
+using ShadowAI.Core;
+using System.Net;
+using System.Net.Sockets;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Buffers.Binary;
+static void Check(bool condition,string message){if(!condition)throw new Exception(message);}
+Check(Collector.Category(IPAddress.Parse("127.0.0.1"))=="loopback","loopback");
+Check(Collector.Category(IPAddress.Parse("10.1.2.3"))=="local-or-private","private");
+Check(Collector.Category(IPAddress.Parse("::ffff:192.168.1.2"))=="local-or-private","mapped private");
+Check(Collector.Category(IPAddress.Parse("2606:4700::1"))=="non-private-address","IPv6 category");
+byte[] v6=new byte[60];
+BinaryPrimitives.WriteInt32LittleEndian(v6,1);
+IPAddress.IPv6Loopback.GetAddressBytes().CopyTo(v6,28);
+BinaryPrimitives.WriteUInt16BigEndian(v6.AsSpan(48),443);
+BinaryPrimitives.WriteInt32LittleEndian(v6.AsSpan(52),5);
+BinaryPrimitives.WriteInt32LittleEndian(v6.AsSpan(56),42);
+Check(Native.ParseTcp(v6,23).Single().Port==443&&Native.ParseTcp(v6,23).Single().Pid==42,"IPv6 row offsets");
+var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+using var client=new TcpClient();
+int port=((IPEndPoint)listener.LocalEndpoint).Port;
+await client.ConnectAsync(IPAddress.Loopback,port);
+using var peer=await listener.AcceptTcpClientAsync();
+try
+{
+    using var current=Process.GetCurrentProcess();
+    string name=current.ProcessName+".exe";
+    var collector=new Collector();
+    var snapshot=collector.Inspect(new Options(Network:true,ExactProcess:name));
+    var me=snapshot.Processes.Single(x=>x.ProcessId==Environment.ProcessId);
+    Check(snapshot.Connections.Any(x=>x.ProcessId==me.ProcessId&&x.RemotePort==port&&x.AddressCategory=="loopback"),"Actual TCP observation missing");
+    Check(snapshot.Connections.All(x=>x.BytesSent==null&&x.BytesReceived==null),"Unknown byte counters must remain null");
+    Check(!JsonSerializer.Serialize(snapshot).Contains("127.0.0.1"),"Raw remote address leaked");
+    Check(snapshot.Assessments.All(x=>x.Disclosure=="not-established"),"Unsupported disclosure verdict");
+    using var cancel=new CancellationTokenSource();cancel.Cancel();
+    bool stopped=false;try{collector.Inspect(new Options(),cancel.Token);}catch(OperationCanceledException){stopped=true;}
+    Check(stopped,"Cancellation ignored");
+    var now=DateTimeOffset.UtcNow;
+    var read=new Observation(me.App,me.ProcessId,me.Instance,now,"Security","audited-file-read-or-list","documents");
+    var outbound=new Observation(me.App,me.ProcessId,me.Instance,now.AddSeconds(1),"Sysmon","outbound-connection-observed","non-private-address");
+    Check(Collector.Assess(new[]{me},new[]{read,outbound}).Single().State=="review-correlation","Correlation missed");
+    Check(Collector.Assess(new[]{me},new[]{read,outbound with {Instance="reused"}}).Single().State=="review-observed-access","PID reuse false correlation");
+    Console.WriteLine("Compiled collector: actual current-user process, loopback TCP, IPv6 parsing, redaction, cancellation, and correlation passed.");
+}
+finally{listener.Stop();}
