@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
+import {endpointCommand} from './endpoint-cli.js';
 import { htmlReport, sarifReport } from './reports.js';
 import { readJsonFile, snapshot, diffSnapshots, review } from './history.js';
 import { scan, candidate, compare } from './scanner.js';
 const {version}=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-const help='Shadow AI Detector v'+version+'\nUsage:\n  shadow-ai scan [directory] [--json|--html|--sarif] [--approved file] [--fail-on-unapproved]\n  shadow-ai baseline [directory]\n  shadow-ai snapshot [directory]\n  shadow-ai diff before.json after.json [--json|--html|--sarif] [--fail-on-added]\n  shadow-ai pr-check base-directory candidate-directory --approved file [--json|--html|--sarif] [--fail-on-added]\n\nExit codes: 0 completed; 1 unapproved findings or added evidence (requested gate); 2 invalid input or incomplete scan.\nBaseline is a candidate for human review, not automatic approval.\n';
+const help='Shadow AI Detector v'+version+'\nUsage:\n  shadow-ai scan [directory] [--json|--html|--sarif] [--approved file] [--fail-on-unapproved]\n  shadow-ai baseline [directory]\n  shadow-ai snapshot [directory]\n  shadow-ai endpoint [--events] [--network] [--fingerprint] [--minutes N] [--max-events N] [--process name.exe] [--json]\n  shadow-ai diff before.json after.json [--json|--html|--sarif] [--fail-on-added]\n  shadow-ai pr-check base-directory candidate-directory --approved file [--json|--html|--sarif] [--fail-on-added]\n\nExit codes: 0 completed; 1 unapproved findings or added evidence (requested gate); 2 invalid input or incomplete scan.\nBaseline is a candidate for human review, not automatic approval.\n';
 function printReport(report,format,gateFailed) {
   if(format==='--html')console.log(htmlReport(report,version,gateFailed));
   else if(format==='--sarif')console.log(JSON.stringify(sarifReport(report,version,gateFailed),null,2));
@@ -46,6 +47,7 @@ function historyCommand(command,args) {
 function main(args) {
   if(!args.length||args.length===1&&['--help','-h','help'].includes(args[0])) {process.stdout.write(help);return 0;}
   const command=args.shift();
+  if(command==='endpoint')return endpointCommand(args);
   if(['diff','pr-check'].includes(command))return historyCommand(command,args);
   if(!['scan','baseline','snapshot'].includes(command)) throw Error('Invalid command');
   let root='.',hasRoot=false,format='',approved,fail=false;

@@ -5,6 +5,7 @@ param(
     [ValidateRange(1,60)][int]$Minutes=15,
     [ValidateRange(1,2000)][int]$MaxEvents=1000,
     [ValidateCount(0,20)][string[]]$ProcessName=@(),
+    [ValidateCount(0,10)][string[]]$ProtectedFolder=@(),
     [switch]$IncludeEvents,
     [switch]$IncludeNetwork,
     [switch]$IncludeFingerprint
@@ -27,13 +28,19 @@ foreach($folder in @(@('documents','MyDocuments'),@('desktop','DesktopDirectory'
 }
 $downloads=Join-Path $env:USERPROFILE 'Downloads'
 $folders['downloads']=$downloads
-$coverage+= [pscustomobject]@{source='protected-folders';status='standard-folders-only';count=$folders.Count}
+$customIndex=0
+foreach($folder in $ProtectedFolder){
+    if($folder -notmatch '^[a-zA-Z]:\\' -or $folder.Contains('..') -or $folder.Contains('*') -or $folder.Contains('?')){throw 'Supply an absolute local folder path without wildcards.'}
+    $customIndex++;$folders['custom-folder-'+$customIndex]=[IO.Path]::GetFullPath($folder)
+}
+$coverage+= [pscustomobject]@{source='protected-folders';status=if($ProtectedFolder.Count){'standard-and-user-selected-folders'}else{'standard-folders-only'};count=$folders.Count}
 try {
     $all=@(Get-CimInstance Win32_Process -Filter "SessionId = $session" -Property Name,ProcessId,ParentProcessId,CreationDate,ExecutablePath -ErrorAction Stop)
-    $unverified=0
+    $unverified=0;$capped=$false
     foreach($p in $all) {
         $family=Get-AiFamily ([string]$p.Name) $ProcessName
         if(-not $family){continue}
+        if($inventory.Count -ge 64){$capped=$true;break}
         try {
             $sid=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
             if($sid.ReturnValue -ne 0 -or $sid.Sid -ne $owner -or -not $p.ExecutablePath -or -not $p.CreationDate){$unverified++;continue}
@@ -41,7 +48,7 @@ try {
             $instance=([string]$p.ProcessId)+':'+$time.Ticks
             $processes[[string]$p.ProcessId]=@{app=$family;path=[string]$p.ExecutablePath;started=$time;instance=$instance}
             $entry=[ordered]@{app=$family;executable=[string]$p.Name;processId=[uint32]$p.ProcessId;started=$time.ToString('o');identity='name-hint-current-user';fingerprint=$null}
-            if($IncludeFingerprint) {
+            if($IncludeFingerprint -and $inventory.Count -lt 8) {
                 try {
                     $file=Get-Item -LiteralPath $p.ExecutablePath -ErrorAction Stop
                     if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 268435456 -or $file.FullName -notmatch '^[a-zA-Z]:\\'){throw 'Unsupported executable path'}
@@ -56,8 +63,11 @@ try {
             $inventory+= [pscustomobject]$entry
         } catch {$unverified++}
     }
-    $coverage+= [pscustomobject]@{source='current-user-processes';status=if($unverified){'partial-identity'}else{'snapshot-only'};count=$inventory.Count;unverified=$unverified}
+    $coverage+= [pscustomobject]@{source='current-user-processes';status=if($capped){'process-limit-reached'}elseif($unverified){'partial-identity'}else{'snapshot-only'};count=$inventory.Count;unverified=$unverified}
 } catch {$coverage+= [pscustomobject]@{source='current-user-processes';status='unavailable';count=0}}
+if($IncludeFingerprint){
+    $coverage+= [pscustomobject]@{source='executable-fingerprint';status='bounded-best-effort';count=@($inventory|Where-Object{$_.fingerprint}).Count}
+}else{$coverage+= [pscustomobject]@{source='executable-fingerprint';status='not-requested';count=0}}
 # Installed application hints, not proof of running software or publisher identity.
 try {
     $roots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
@@ -81,10 +91,11 @@ if($IncludeNetwork) {
             try {
                 $current=Get-Process -Id $c.OwningProcess -ErrorAction Stop
                 if([Math]::Abs(($current.StartTime.ToUniversalTime()-$p.started).TotalSeconds) -gt 1){continue}
+                if($connections.Count -ge 2000){break}
                 $connections+= [pscustomobject]@{app=$p.app;processId=$c.OwningProcess;category=Get-AddressCategory ([string]$c.RemoteAddress);remotePort=$c.RemotePort;attribution='pid-start-snapshot'}
             }catch{}
         }
-        $coverage+= [pscustomobject]@{source='tcp-established';status='snapshot-only';count=$connections.Count}
+        $coverage+= [pscustomobject]@{source='tcp-established';status=if($connections.Count -ge 2000){'sample-limit-reached'}else{'snapshot-only'};count=$connections.Count}
     }catch{$coverage+= [pscustomobject]@{source='tcp-established';status='unavailable-or-empty';count=0}}
 }else{$coverage+= [pscustomobject]@{source='tcp-established';status='not-requested';count=0}}
 if($IncludeEvents) {

@@ -2,20 +2,29 @@
 
 This is a foreground, read-only inspection of the current user's recognized or explicitly selected applications on a Windows machine you own or are authorized to inspect. It is not an EDR, spyware detector, or complete telemetry source. It does not identify a particular hidden module or prove data theft. No service, scheduled task, driver, audit policy change, privilege escalation, network transmission, or persistent storage is installed.
 
-From the reviewed checkout, use PowerShell:
+From the reviewed checkout, use the unified CLI (Windows PowerShell must be allowed to run scripts under your existing policy):
+
+~~~powershell
+node src/cli.js endpoint
+node src/cli.js endpoint --events --network --minutes 15
+node src/cli.js endpoint --process claude.exe --fingerprint
+~~~
+
+Alternatively, use the native PowerShell entry point (supports multiple exact process names and custom protected folders):
 
 ~~~powershell
 .\src\endpoint\Inspect.ps1
 .\src\endpoint\Inspect.ps1 -IncludeEvents -IncludeNetwork -Minutes 15
 .\src\endpoint\Inspect.ps1 -ProcessName 'myassistant.exe' -IncludeEvents
 .\src\endpoint\Inspect.ps1 -IncludeFingerprint
+.\src\endpoint\Inspect.ps1 -IncludeEvents -ProtectedFolder 'C:\MyProject'
 ~~~
 
-The commands emit JSON to stdout. Save only if needed and keep it private. No automatic upload. Names are catalog hints, not authenticated publisher identity. Inventory covers current session/current owner processes and common uninstall registry records, not all installed packages or other users. Optional SHA256 is an on-disk executable hash, not loaded memory or signature validation; only fixed local drives, bounded file sizes, and non-reparse ancestor paths are accepted. Compare hashes manually across inspections; legitimate updates change them too.
+The commands emit JSON to stdout. Save only if needed and keep it private. No automatic upload. Names are catalog hints, not authenticated publisher identity. Inventory covers current session/current owner processes and common uninstall registry records, not all installed packages or other users. Up to 64 recognized/selected processes and 2,000 TCP rows are reported per inspection; only the first eight selected processes are eligible for optional fingerprinting. Optional SHA256 is an on-disk executable hash, not loaded memory or signature validation; only fixed local drives, bounded file sizes, and non-reparse ancestor paths are accepted. Compare hashes manually across inspections; legitimate updates change them too.
 
 ## Existing telemetry
 
-- Security 4663: audited successful file read/list and registry query rights in selected standard user folders and categorized registry paths. Requires pre-existing audit policy and matching SACL. It does not capture every ordinary file read.
+- Security 4663: audited successful file read/list and registry query rights in selected standard user folders, explicit local custom folders and categorized registry paths. Requires pre-existing audit policy and matching SACL. It does not capture every ordinary file read.
 - Sysmon 3, 7, 12–14, 22: initiated connections, module loads, registry changes, DNS query hints. Requires Sysmon and relevant event configuration. Registry change is not registry read. Reported signing state comes from the event only.
 - WMI-Activity 5858: selected system-query error diagnostics, weak PID/time correlation, not an audit of successful queries.
 - Optional established TCP snapshot: address category and port, not traffic payload or historical connection coverage.
@@ -31,4 +40,4 @@ Microsoft references:
 - https://learn.microsoft.com/sysinternals/downloads/sysmon
 - https://learn.microsoft.com/en-us/troubleshoot/windows-client/system-management-components/wmi-activity-event-5858-logged-with-resultcode-0x80041032
 
-Independent endpoint validation, sustained event capture, process lineage, permission-aware folder policies, authenticated application identity, update baselines and real audited access validation remain future work. CI exercises synthetic event transformations and a real Windows process snapshot without enabling auditing.
+Independent endpoint validation, sustained event capture, process lineage, permission-aware folder policies, authenticated application identity, update baselines and real audited access validation remain future work. CI exercises synthetic event transformations, a real Windows process snapshot and requested telemetry source states without enabling auditing. It does not prove that audited sensitive reads from a real AI app are captured.

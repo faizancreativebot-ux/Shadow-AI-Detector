@@ -23,7 +23,7 @@ node src/cli.js scan /path/to/project --json
 
 ## Windows endpoint privacy preview
 
-Run `.\src\endpoint\Inspect.ps1` in PowerShell on your own Windows machine. Add `-IncludeEvents -IncludeNetwork` to inspect existing local telemetry, or `-IncludeFingerprint` for bounded executable hashes. See [endpoint scope, privacy and limitations](docs/endpoint.md). This does not change audit settings or prove data theft.
+Run `node src/cli.js endpoint --events --network` on your own Windows machine, or `.\src\endpoint\Inspect.ps1` directly in PowerShell. For the native script, add `-IncludeEvents -IncludeNetwork` to inspect existing local telemetry, or `-IncludeFingerprint` for bounded executable hashes. See [endpoint scope, privacy and limitations](docs/endpoint.md). This does not change audit settings or prove data theft.
 
 ## Review and gate changes
 
