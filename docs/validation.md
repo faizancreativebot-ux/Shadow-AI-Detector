@@ -25,6 +25,12 @@ CI checks three exact public Git commits without installing or executing their d
 
 npm run benchmark creates 3,001 eligible files with 601 expected evidence rows, including a 3 MiB lockfile. It records three scanner durations, median, file count, actual bytes, and process lifetime peak RSS. A separate 65 MiB binary input scenario checks that the actual read budget stops at 64 MiB even when decoding fails. Numbers are runner-specific and do not establish production performance. No artificial wall-clock performance threshold is imposed. CI results are the source of truth.
 
+## Automated source analysis and preview packaging
+
+The Source security workflow runs a pinned CodeQL JavaScript/TypeScript security-extended scan with a read-only repository token and no Code Scanning upload. It retains the SARIF artifact for review, reports findings and fails when results are present. Zero alerts, if observed, mean only zero results from that configured analysis. This does not replace independent review.
+
+The CI package job runs after every test matrix job succeeds, repeats the installed-package smoke test, then creates a preview tarball and SHA-256 checksum in a short-lived GitHub Actions artifact. It does not publish to npm or create a GitHub release. Download only from a reviewed, successful run. The package is intentionally private.
+
 ## Remaining release gates
 
 Independent security review, broader representative labeled corpus, parser support for TOML/YAML-based dependency formats, external SARIF ingestion, and maintainer release approval remain outstanding. The package remains private for publication safety. Do not label a preview production-ready solely because regression tests pass.

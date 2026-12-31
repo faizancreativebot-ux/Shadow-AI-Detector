@@ -83,3 +83,23 @@ jobs:
       - name: Validate selected labels on real repositories
         if: runner.os == 'Linux' && matrix.node == 24
         run: node scripts/validate-corpus.js
+  package:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run smoke:package
+      - run: node scripts/preview-package.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: shadow-ai-detector-preview
+          path: preview-artifacts/
+          if-no-files-found: error
+          retention-days: 14
