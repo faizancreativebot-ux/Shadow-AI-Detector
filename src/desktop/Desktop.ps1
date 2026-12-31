@@ -6,7 +6,7 @@ $ErrorActionPreference='Stop'
 if($env:OS -ne 'Windows_NT'){throw 'Windows is required.'}
 if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Start with Windows PowerShell -STA.'}
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Windows.Forms
-[xml]$xaml=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Window.xaml') -Raw
+[xml]$xaml=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Window.xaml') -Raw -Encoding UTF8
 $reader=[System.Xml.XmlNodeReader]::new($xaml)
 try{$window=[Windows.Markup.XamlReader]::Load($reader)}finally{$reader.Close()}
 $ui=@{}
@@ -37,7 +37,7 @@ function Render-Endpoint($report){
     Set-Rows $ui.HistoryGrid $script:state.history
     $ui.ExportButton.IsEnabled=$true
     $ui.StatusLabel.Text="Snapshot $($report.collectedAt) UTC. Coverage is limited; review source states."
-    if(@($report.alerts).Count){$ui.SessionLabel.Text='Review signals observed'}
+    if(@($report.alerts).Count){$ui.StatusLabel.Text='Privacy review signals observed in latest snapshot. See Privacy alerts.'}
 }
 function Render-Code($report){
     if($report.schemaVersion -ne 1 -or $null -eq $report.coverage){throw 'Invalid code report'}
@@ -79,7 +79,7 @@ function Start-Inspection($options) {
         & $collector @flags
     } -ArgumentList (Join-Path $root 'src\endpoint\Inspect.ps1'),$options
     $script:state.deadline=[datetime]::UtcNow.AddSeconds(120)
-    $ui.StatusLabel.Text='Collecting selected local telemetry…'
+    $ui.StatusLabel.Text='Collecting selected local telemetry...'
     Update-Controls
 }
 function Stop-Collection {
@@ -131,10 +131,12 @@ $ui.ScanButton.Add_Click({
             $ErrorActionPreference='Stop'
             $result=& $exe $cli scan $target --json
             if($LASTEXITCODE -notin @(0,2)){throw 'Repository scan failed'}
-            $result -join [Environment]::NewLine
+            $text=$result -join [Environment]::NewLine
+            if($text.Length -gt 16777216){throw 'Report exceeds preview limit'}
+            $text
         } -ArgumentList $node,(Join-Path $root 'src\cli.js'),$path
         $script:state.deadline=[datetime]::UtcNow.AddSeconds(120)
-        $ui.CodeStatus.Text='Scanning repository…';Update-Controls
+        $ui.CodeStatus.Text='Scanning repository...';Update-Controls
     }catch{Show-Problem 'Choose a local repository and ensure Node.js 22 or newer is installed.'}
 })
 $timer=[Windows.Threading.DispatcherTimer]::new()
@@ -177,7 +179,34 @@ if($SmokeTest){
     if(-not $rejected){throw 'Invalid option accepted'}
     $ui.MinutesInput.Text='15'
     $window.Measure([Windows.Size]::new(1200,800));$window.Arrange([Windows.Rect]::new(0,0,1200,800));$window.UpdateLayout()
+    # Run the actual foreground worker through the dispatcher, not just the
+    # renderer. Explicitly select this test's own PowerShell executable.
+    $ui.CustomProcess.Text=[IO.Path]::GetFileName((Get-Process -Id $PID).Path)
+    $ui.EventsOption.IsChecked=$false;$ui.NetworkOption.IsChecked=$false
+    $options=Read-Options
+    $script:state.latest=$null
+    Start-Inspection $options
+    if(-not $ui.StopButton.IsEnabled -or $ui.StartButton.IsEnabled){throw 'Worker control state incorrect'}
+    $timer.Start()
+    $frame=[Windows.Threading.DispatcherFrame]::new()
+    $probe=[Windows.Threading.DispatcherTimer]::new()
+    $probe.Interval=[TimeSpan]::FromMilliseconds(200)
+    $script:smokeDeadline=[datetime]::UtcNow.AddSeconds(90)
+    $probe.Add_Tick({
+        if($null -eq $script:state.job -or [datetime]::UtcNow -gt $script:smokeDeadline){$frame.Continue=$false}
+    })
+    $probe.Start()
+    [Windows.Threading.Dispatcher]::PushFrame($frame)
+    $probe.Stop()
+    if($null -ne $script:state.job -or $null -eq $script:state.latest){$timer.Stop();Stop-Collection;throw 'Actual desktop worker did not render a snapshot'}
+    if(-not @($script:state.latest.processes|Where-Object{$_.processId -eq $PID}).Count){throw 'Desktop worker did not find selected current process'}
+    $script:state.monitor=$true;$script:state.options=$options
+    Start-Inspection $options
+    Stop-Collection
+    if($script:state.monitor -or $null -ne $script:state.job -or $ui.StopButton.IsEnabled){throw 'Stop did not clear monitoring state'}
+    $timer.Stop()
     $window.Close()
+    Write-Output 'Actual WPF worker and stop controls passed.'
     Write-Output 'Native WPF desktop smoke passed: XAML, evidence rendering, history cap, incomplete scan, settings validation.'
     return
 }
